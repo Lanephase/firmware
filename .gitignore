@@ -4,7 +4,7 @@
 *.pcap
 .opencode
 # Local agent skills (Agent Skills / Pi project skills, see .agents/skills/)
-/.agents/
+.agents/
 
 ### Android ###
 # Gradle files
@@ -271,3 +271,15 @@ poetry.toml
 pyrightconfig.json
 
 # End of https://www.toptal.com/developers/gitignore/api/python,android,c
+
+# Operating system metadata
+.DS_Store
+.AppleDouble
+.LSOverride
+._*
+.Spotlight-V100
+.Trashes
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
