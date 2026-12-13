@@ -377,11 +377,11 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         return BLE_GAP_REPEAT_PAIRING_IGNORE;
 
     case BLE_GAP_EVENT_DISCONNECT:
+        link_secured = false;
+        notify_enabled = false;
+        conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
         atomic_fetch_add(&connection_epoch, 1);
         cits_platform_ble_disconnected();
-        conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
-        notify_enabled = false;
-        link_secured = false;
         enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
         clear_link_stats();
         if (tx_task_handle != NULL) xTaskNotifyGive(tx_task_handle);
@@ -648,22 +648,31 @@ static void enroll_on_host(struct ble_npl_event *event)
         cits_rs_enroll_done(ESP_FAIL);
         return;
     }
+    link_secured = false;
+    notify_enabled = false;
+    atomic_fetch_add(&connection_epoch, 1);
+    cits_platform_ble_disconnected();
     if (conn_handle != CITS_BLE_INVALID_CONN_HANDLE) {
         (void)ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     }
-    link_secured = false;
-    notify_enabled = false;
     enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
     arm_enrollment(ENROLLMENT_OVER_USB);
     cits_rs_enroll_done(ESP_OK);
 }
 
-bool cits_ble_write(const uint8_t *data, size_t len, bool control)
+uint32_t cits_ble_epoch(void) { return atomic_load(&connection_epoch); }
+
+bool cits_ble_update_ready(uint32_t epoch)
 {
-    const uint32_t epoch = atomic_load(&connection_epoch);
+    return link_secured && notify_enabled && conn_handle != CITS_BLE_INVALID_CONN_HANDLE &&
+           epoch == cits_ble_epoch();
+}
+
+static bool write_for_epoch(const uint8_t *data, size_t len, bool control, uint32_t epoch)
+{
     const uint16_t handle = conn_handle;
     if (data == NULL || len == 0 || len > CITS_BLE_MAX_WRITE_LEN ||
-        handle == CITS_BLE_INVALID_CONN_HANDLE || !notify_enabled || !link_secured) return true;
+        handle == CITS_BLE_INVALID_CONN_HANDLE || !cits_ble_update_ready(epoch)) return false;
 
     uint8_t slot_index;
     if ((!control && uxQueueMessagesWaiting(tx_free_queue) <= CITS_BLE_CONTROL_RESERVE) ||
@@ -685,6 +694,18 @@ bool cits_ble_write(const uint8_t *data, size_t len, bool control)
     }
     if (tx_task_handle != NULL) xTaskNotifyGive(tx_task_handle);
     return true;
+}
+
+bool cits_ble_write(const uint8_t *data, size_t len, bool control)
+{
+    const uint32_t epoch = cits_ble_epoch();
+    if (!cits_ble_update_ready(epoch)) return true;
+    return write_for_epoch(data, len, control, epoch);
+}
+
+bool cits_ble_write_update(const uint8_t *data, size_t len, uint32_t epoch)
+{
+    return write_for_epoch(data, len, true, epoch);
 }
 
 void cits_ble_get_stats(cits_ble_stats_t *out)

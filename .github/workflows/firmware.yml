@@ -82,7 +82,21 @@ jobs:
               version=$(python3 -c "import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"package\"][\"version\"])")
               python3 scripts/build_images.py --version "$version-ci" --out /tmp/firmware-images
             '
-
+      - name: Verify the production OTA signing path
+        run: |
+          docker run --rm -e CITS_BOARD=waveshare-c5-touch-lcd-169 -e CITS_VARIANT=production -v "$GITHUB_WORKSPACE/firmware:/project" lanephase-firmware-ci bash -euc '
+              scripts/build.sh
+              umask 077
+              keys=$(mktemp -d)
+              openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$keys/private.pem"
+              openssl pkey -in "$keys/private.pem" -pubout -out "$keys/public.pem"
+              python3 scripts/sign_ota.py --private-key "$keys/private.pem" --public-key "$keys/public.pem" build-waveshare-c5-touch-lcd-169+production/cits-to-go-firmware-rs.bin "$keys/signed.bin"
+              printf "\001" | dd of="$keys/signed.bin" bs=1 seek=0 conv=notrunc status=none
+              if espsecure verify-signature --version 2 --keyfile "$keys/public.pem" "$keys/signed.bin"; then
+                echo "Modified OTA image unexpectedly passed verification" >&2
+                exit 1
+              fi
+            '
 
   ci-success:
     name: CI Success

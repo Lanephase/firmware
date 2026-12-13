@@ -1,3 +1,7 @@
+if(CONFIG_SECURE_BOOT AND NOT CITS_PRODUCTION_BOARD)
+    message(FATAL_ERROR "Use the production board profile to set the signed OTA identity.")
+endif()
+
 idf_component_register(
     SRCS "platform.c" "cits_ble.c" "tx_custom.c" "update.c"
     PRIV_REQUIRES app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash

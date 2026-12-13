@@ -7,11 +7,20 @@ import time
 import zlib
 from pathlib import Path
 
-import serial
-
 REQUEST = struct.Struct("<4sBBHIB3xI")
 RESULT = struct.Struct("<4sBBHIi")
 CRC = struct.Struct("<I")
+MAX_APP_SIZE = 0x1F0000
+
+
+def read_signed_image(path):
+    size = path.stat().st_size
+    if not 8192 <= size <= MAX_APP_SIZE or size % 4096:
+        raise ValueError("signed application image must fit a 1,984 KiB slot")
+    data = path.read_bytes()
+    if len(data) != size or data[0] != 0xE9 or data[-4096:-4094] != b"\xe7\x02":
+        raise ValueError("expected an ESP application with a Secure Boot v2 signature block")
+    return data
 
 
 def encode_record(data):
@@ -76,16 +85,17 @@ def exchange(port, request_id, operation, value=0, data=b""):
 
 
 def main():
+    import serial
+
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", help="receiver USB serial port")
     parser.add_argument("image", type=Path, help="signed application binary (not the merged image)")
     args = parser.parse_args()
-    size = args.image.stat().st_size
-    if not 0 < size <= 0x1F0000:
-        parser.error("application image must fit a 1,984 KiB slot")
-    data = args.image.read_bytes()
-    if len(data) != size or data[0] != 0xE9:
-        parser.error("expected a signed ESP application binary")
+    try:
+        data = read_signed_image(args.image)
+    except (OSError, ValueError) as error:
+        parser.error(str(error))
+    size = len(data)
     with serial.Serial(args.port, 460800, timeout=0.1, write_timeout=5) as port:
         request_id = time.monotonic_ns() & 0x7FFFFFFF
         exchange(port, request_id, 1, size)

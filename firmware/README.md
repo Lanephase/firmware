@@ -164,6 +164,9 @@ The flash layout has two 1,984 KiB application slots, `ota_0` and `ota_1`, plus
 8 KiB of OTA boot metadata. It fits boards with 4 MiB of flash and preserves
 the original 24 KiB NVS and PHY offsets. With empty OTA metadata, the
 bootloader selects `ota_0`. OTA transfer requires a separate update client.
+Provisioned production devices support signed application updates over BLE
+and USB. See the [production security and recovery guide](PRODUCTION.md) for
+board selection, offline signing, and the update commands.
 
 ### First Bluetooth pairing
 

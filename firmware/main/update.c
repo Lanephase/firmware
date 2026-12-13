@@ -1,14 +1,20 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
+#include "cits_ble.h"
 #include "esp_ota_ops.h"
 #include "esp_secure_boot.h"
 #include "esp_timer.h"
 
-/* Accessed only by the USB input task. A write never targets the running slot. */
+/* Accessed only by the single Embassy executor. A write never targets the
+ * running app. A successful selection holds the inactive slot until reboot. */
 static struct {
     bool active;
+    bool staged;
+    bool usb;
+    uint32_t epoch;
     esp_ota_handle_t handle;
     const esp_partition_t *target;
     uint32_t expected;
@@ -22,31 +28,80 @@ static void cancel_update(void)
     update.active = false;
 }
 
-int32_t cits_update_command(uint8_t operation, uint32_t value, const uint8_t *data,
-                            size_t length)
+static bool read_identity(const char version[32], uint16_t numbers[3], const char **board)
+{
+    const char *end = memchr(version, '\0', 32);
+    if (end == NULL) return false;
+    const char *p = version;
+    for (size_t i = 0; i < 3; ++i) {
+        uint32_t number = 0;
+        if (p == end || *p < '0' || *p > '9') return false;
+        while (p != end && *p >= '0' && *p <= '9') {
+            number = number * 10 + (uint32_t)(*p++ - '0');
+            if (number > UINT16_MAX) return false;
+        }
+        if (p == end || *p++ != (i == 2 ? '@' : '.')) return false;
+        numbers[i] = (uint16_t)number;
+    }
+    if (end - p != 12) return false;
+    for (const char *digit = p; digit != end; ++digit) {
+        if (!((*digit >= '0' && *digit <= '9') || (*digit >= 'a' && *digit <= 'f'))) return false;
+    }
+    *board = p;
+    return true;
+}
+
+static bool is_update_for_board(const esp_app_desc_t *running, const esp_app_desc_t *candidate)
+{
+    uint16_t installed_version[3], update_version[3];
+    const char *installed_board, *update_board;
+    if (!read_identity(running->version, installed_version, &installed_board) ||
+        !read_identity(candidate->version, update_version, &update_board) ||
+        strcmp(installed_board, update_board) != 0) return false;
+    for (size_t i = 0; i < 3; ++i) {
+        if (installed_version[i] != update_version[i]) {
+            return update_version[i] > installed_version[i];
+        }
+    }
+    return false;
+}
+
+void cits_update_expire(void)
+{
+    if (update.active &&
+        (esp_timer_get_time() >= update.deadline ||
+         (!update.usb && !cits_ble_update_ready(update.epoch)))) cancel_update();
+}
+
+int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
+                            uint32_t value, const uint8_t *data, size_t length)
 {
     if (!esp_secure_boot_enabled()) return ESP_ERR_NOT_SUPPORTED;
 
-    int64_t now = esp_timer_get_time();
-    if (update.active && now > update.deadline) cancel_update();
+    cits_update_expire();
+    if (!usb && !cits_ble_update_ready(epoch)) return ESP_ERR_INVALID_STATE;
+    if (update.staged) return ESP_ERR_INVALID_STATE;
+
     if (operation == 1) {
         if (update.active) return ESP_ERR_INVALID_STATE;
         const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
         if (value == 0 || target == NULL || value > target->size) return ESP_ERR_INVALID_SIZE;
-        esp_err_t err = esp_ota_begin(target, value, &update.handle);
+        esp_err_t err = esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &update.handle);
         if (err != ESP_OK) return err;
         update.active = true;
+        update.usb = usb;
+        update.epoch = epoch;
         update.target = target;
         update.expected = value;
         update.received = 0;
         update.deadline = esp_timer_get_time() + 30000000LL;
         return ESP_OK;
     }
+    if (!update.active || update.usb != usb || update.epoch != epoch) return ESP_ERR_INVALID_STATE;
     if (operation == 4) {
         cancel_update();
         return ESP_OK;
     }
-    if (!update.active) return ESP_ERR_INVALID_STATE;
     if (operation == 2) {
         if (value != update.received || length == 0 || length > 1024 ||
             length > update.expected - update.received) return ESP_ERR_INVALID_SIZE;
@@ -66,5 +121,17 @@ int32_t cits_update_command(uint8_t operation, uint32_t value, const uint8_t *da
     update.active = false;
     esp_err_t err = esp_ota_end(update.handle);
     if (err != ESP_OK) return err;
-    return esp_ota_set_boot_partition(update.target);
+
+    esp_app_desc_t running, candidate;
+    err = esp_ota_get_partition_description(esp_ota_get_running_partition(), &running);
+    if (err != ESP_OK) return err;
+    err = esp_ota_get_partition_description(update.target, &candidate);
+    if (err != ESP_OK) return err;
+    if (strncmp(candidate.project_name, running.project_name, sizeof(running.project_name)) != 0 ||
+        candidate.secure_version < running.secure_version ||
+        !is_update_for_board(&running, &candidate)) return ESP_ERR_OTA_VALIDATE_FAILED;
+    if (!usb && !cits_ble_update_ready(epoch)) return ESP_ERR_INVALID_STATE;
+    err = esp_ota_set_boot_partition(update.target);
+    update.staged = err == ESP_OK;
+    return err;
 }

@@ -26,7 +26,16 @@ unsafe extern "C" {
     fn cits_platform_stats(out: *mut PlatformStats);
     fn cits_platform_tx(data: *const u8, len: usize, system_sequence: bool);
     fn cits_platform_enroll();
-    fn cits_platform_update(operation: u8, value: u32, data: *const u8, length: usize) -> i32;
+    fn cits_platform_update(
+        usb: bool,
+        epoch: u32,
+        operation: u8,
+        value: u32,
+        data: *const u8,
+        length: usize,
+    ) -> i32;
+    fn cits_platform_update_reply(data: *const u8, len: usize, epoch: u32) -> bool;
+    fn cits_platform_update_expire();
     fn cits_platform_led();
     fn cits_platform_enter() -> u32;
     fn cits_platform_exit(state: u32);
@@ -112,6 +121,7 @@ impl Tx {
 struct Chunk {
     len: usize,
     epoch: u32,
+    link_epoch: u32,
     bytes: [u8; 512],
 }
 impl Chunk {
@@ -119,6 +129,7 @@ impl Chunk {
         Self {
             len: 0,
             epoch: 0,
+            link_epoch: 0,
             bytes: [0; 512],
         }
     }
@@ -236,7 +247,12 @@ unsafe extern "C" fn cits_rs_capture(
 }
 
 #[no_mangle]
-unsafe extern "C" fn cits_rs_input(data: *const u8, len: usize, usb: bool) -> bool {
+unsafe extern "C" fn cits_rs_input(
+    data: *const u8,
+    len: usize,
+    usb: bool,
+    link_epoch: u32,
+) -> bool {
     if data.is_null() || len > 512 {
         return false;
     }
@@ -246,6 +262,7 @@ unsafe extern "C" fn cits_rs_input(data: *const u8, len: usize, usb: bool) -> bo
         return false;
     };
     chunk.len = len;
+    chunk.link_epoch = link_epoch;
     chunk.epoch = if usb {
         0
     } else {
@@ -311,15 +328,17 @@ async fn input(usb: bool) {
     let queue = if usb { &USB_CHUNKS } else { &BLE_CHUNKS };
     let mut decoder = Decoder::new();
     let mut epoch = 0;
+    let mut link_epoch = 0;
     let mut out = [0; MAX_ENCODED];
     let mut burst = 0u8;
     loop {
         let chunk = queue.receive().await;
         // Epoch changes invalidate any partial old record. A fresh connection
         // may start at its first byte; lost chunks require resync, see BLE shim.
-        if chunk.epoch != epoch {
+        if chunk.epoch != epoch || chunk.link_epoch != link_epoch {
             decoder.reset();
             epoch = chunk.epoch;
+            link_epoch = chunk.link_epoch;
         }
         for &byte in &chunk.bytes[..chunk.len] {
             let Some(decoded) = decoder.push(byte) else {
@@ -352,13 +371,24 @@ async fn input(usb: bool) {
                     value,
                     data,
                 } => {
-                    // This request only reaches the USB input task. The IDF
-                    // updater owns the flash handle and validates the image.
+                    // Both input tasks share one executor. The IDF updater
+                    // binds the flash handle to one transport and session.
                     let status = unsafe {
-                        cits_platform_update(operation, value, data.as_ptr(), data.len())
+                        cits_platform_update(
+                            usb,
+                            link_epoch,
+                            operation,
+                            value,
+                            data.as_ptr(),
+                            data.len(),
+                        )
                     };
                     let n = wire::encode_update_result(&mut out, id, status).unwrap();
-                    let _ = emit(&out[..n], true, true);
+                    if usb {
+                        let _ = emit(&out[..n], true, true);
+                    } else {
+                        unsafe { cits_platform_update_reply(out.as_ptr(), n, link_epoch) };
+                    }
                 }
                 Request::Ignore => {}
             }
@@ -388,6 +418,7 @@ async fn statistics() {
     let mut previous_capture = 0u32;
     loop {
         STATS_TICK.wait().await;
+        unsafe { cits_platform_update_expire() };
         let mut platform = PlatformStats::default();
         unsafe { cits_platform_stats(&mut platform) };
         let wifi = CITS_WIFI_RX_PACKETS.load(Ordering::Relaxed);
