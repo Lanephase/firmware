@@ -103,7 +103,7 @@ static void usb_read_task(void *arg) {
         /* The IDF driver's USB interrupt wakes this blocked task. No polling. */
         int n = usb_serial_jtag_read_bytes(bytes, sizeof(bytes), portMAX_DELAY);
         if (n <= 0) continue;
-        while (!cits_rs_input(bytes, (size_t)n, true))
+        while (!cits_rs_input(bytes, (size_t)n, true, 0))
             (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
 }
@@ -232,7 +232,7 @@ static bool ble_rx(const uint8_t *bytes, size_t len) {
         size_t used = (size_t)(end - bytes) + 1;
         bytes += used; len -= used; ble_discard = false;
     }
-    if (!len || cits_rs_input(bytes, len, false)) return true;
+    if (!len || cits_rs_input(bytes, len, false, cits_ble_epoch())) return true;
     ble_discard = true;
     cits_rs_ble_gap();
     return false;
@@ -243,13 +243,22 @@ void cits_platform_ble_disconnected(void) {
 }
 void cits_platform_enroll(void) { cits_ble_begin_enrollment(); }
 
-extern int32_t cits_update_command(uint8_t operation, uint32_t value,
-                                   const uint8_t *data, size_t length);
+extern int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
+                                   uint32_t value, const uint8_t *data, size_t length);
+extern void cits_update_expire(void);
 
-int32_t cits_platform_update(uint8_t operation, uint32_t value, const uint8_t *data, size_t length)
+int32_t cits_platform_update(bool usb, uint32_t epoch, uint8_t operation, uint32_t value,
+                             const uint8_t *data, size_t length)
 {
-    return cits_update_command(operation, value, data, length);
+    return cits_update_command(usb, epoch, operation, value, data, length);
 }
+
+bool cits_platform_update_reply(const uint8_t *data, size_t len, uint32_t epoch)
+{
+    return cits_ble_write_update(data, len, epoch);
+}
+
+void cits_platform_update_expire(void) { cits_update_expire(); }
 
 static void sniffer(void *buf, wifi_promiscuous_pkt_type_t type) {
     const wifi_promiscuous_pkt_t *packet = buf;

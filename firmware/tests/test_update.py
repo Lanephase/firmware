@@ -1,0 +1,174 @@
+"""Exercise the actual A/B update state machine with fake ESP-IDF and BLE boundaries."""
+
+import asyncio
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+    from update_ble import Responses
+    from update_usb import RESULT, encode_record
+
+HEADER = """
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+typedef int esp_err_t;
+typedef int esp_ota_handle_t;
+typedef struct { uint32_t size; } esp_partition_t;
+typedef struct {
+    char project_name[32];
+    char version[32];
+    uint32_t secure_version;
+} esp_app_desc_t;
+enum { ESP_OK, ESP_ERR_NOT_SUPPORTED, ESP_ERR_INVALID_STATE,
+       ESP_ERR_INVALID_SIZE, ESP_ERR_OTA_VALIDATE_FAILED };
+#define OTA_WITH_SEQUENTIAL_WRITES 0xfffffffeu
+const esp_partition_t *esp_ota_get_running_partition(void);
+const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *);
+esp_err_t esp_ota_begin(const esp_partition_t *, size_t, esp_ota_handle_t *);
+esp_err_t esp_ota_abort(esp_ota_handle_t);
+esp_err_t esp_ota_write(esp_ota_handle_t, const void *, size_t);
+esp_err_t esp_ota_end(esp_ota_handle_t);
+esp_err_t esp_ota_get_partition_description(const esp_partition_t *, esp_app_desc_t *);
+esp_err_t esp_ota_set_boot_partition(const esp_partition_t *);
+"""
+RUNNER = """
+#include <assert.h>
+#include <string.h>
+#include "esp_ota_ops.h"
+
+extern int32_t cits_update_command(bool, uint32_t, uint8_t, uint32_t,
+                                   const uint8_t *, size_t);
+extern void cits_update_expire(void);
+static bool secure;
+static uint32_t epoch = 5;
+static int aborts, selects, signature_status;
+static int64_t now;
+static const esp_partition_t running = { 0x1f0000 }, inactive = { 0x1f0000 };
+static esp_app_desc_t installed = { "cits", "0.5.0@a123456789ab", 2 };
+static esp_app_desc_t candidate = { "cits", "0.6.0@a123456789ab", 2 };
+static const uint8_t data[] = { 0xe9, 1, 2 };
+
+bool esp_secure_boot_enabled(void) { return secure; }
+bool cits_ble_update_ready(uint32_t supplied) { return supplied == epoch; }
+int64_t esp_timer_get_time(void) { return now; }
+const esp_partition_t *esp_ota_get_running_partition(void) { return &running; }
+const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *p) {
+    assert(p == NULL); return &inactive;
+}
+esp_err_t esp_ota_begin(const esp_partition_t *p, size_t n, esp_ota_handle_t *out) {
+    assert(p == &inactive && n == OTA_WITH_SEQUENTIAL_WRITES);
+    *out = 1; return ESP_OK;
+}
+esp_err_t esp_ota_abort(esp_ota_handle_t h) { assert(h == 1); ++aborts; return ESP_OK; }
+esp_err_t esp_ota_write(esp_ota_handle_t h, const void *b, size_t n) {
+    assert(h == 1 && b == data && n == sizeof(data)); return ESP_OK;
+}
+esp_err_t esp_ota_end(esp_ota_handle_t h) {
+    assert(h == 1); return signature_status;
+}
+esp_err_t esp_ota_get_partition_description(const esp_partition_t *p, esp_app_desc_t *out) {
+    assert(p == &running || p == &inactive);
+    *out = p == &running ? installed : candidate;
+    return ESP_OK;
+}
+esp_err_t esp_ota_set_boot_partition(const esp_partition_t *p) {
+    assert(p == &inactive && signature_status == ESP_OK); ++selects; return ESP_OK;
+}
+
+static int command(bool usb, uint32_t session, uint8_t operation, uint32_t value) {
+    return cits_update_command(usb, session, operation, value,
+        operation == 2 ? data : NULL, operation == 2 ? sizeof(data) : 0);
+}
+
+static void stage(void) {
+    assert(command(false, epoch, 1, sizeof(data)) == ESP_OK);
+    assert(command(false, epoch, 2, 1) == ESP_ERR_INVALID_SIZE);
+    assert(command(false, epoch, 3, 0) == ESP_ERR_INVALID_SIZE);
+    assert(command(false, epoch, 2, 0) == ESP_OK);
+}
+
+int main(void) {
+    assert(command(false, epoch, 1, sizeof(data)) == ESP_ERR_NOT_SUPPORTED);
+    secure = true;
+    assert(command(false, epoch - 1, 1, sizeof(data)) == ESP_ERR_INVALID_STATE);
+    stage();
+    assert(command(true, 0, 4, 0) == ESP_ERR_INVALID_STATE && aborts == 0);
+    ++epoch;
+    cits_update_expire();
+    assert(aborts == 1 && command(false, epoch, 3, 0) == ESP_ERR_INVALID_STATE);
+    stage();
+    now += 30000000LL;
+    cits_update_expire();
+    assert(aborts == 2);
+
+    stage();
+    signature_status = ESP_ERR_OTA_VALIDATE_FAILED;
+    assert(command(false, epoch, 3, 0) == ESP_ERR_OTA_VALIDATE_FAILED && selects == 0);
+    signature_status = ESP_OK;
+    strcpy(candidate.version, "0.6.0@b123456789ab");
+    stage();
+    assert(command(false, epoch, 3, 0) == ESP_ERR_OTA_VALIDATE_FAILED && selects == 0);
+    strcpy(candidate.version, "0.4.99@a123456789ab");
+    stage();
+    assert(command(false, epoch, 3, 0) == ESP_ERR_OTA_VALIDATE_FAILED && selects == 0);
+    strcpy(candidate.version, "0.10.0@a123456789ab");
+    candidate.secure_version = 1;
+    stage();
+    assert(command(false, epoch, 3, 0) == ESP_ERR_OTA_VALIDATE_FAILED && selects == 0);
+    candidate.secure_version = 2;
+    stage();
+    assert(command(false, epoch, 3, 0) == ESP_OK && selects == 1);
+    assert(command(false, epoch, 1, sizeof(data)) == ESP_ERR_INVALID_STATE);
+    return 0;
+}
+"""
+
+
+class UpdateStateMachine(unittest.TestCase):
+    def test_signed_board_bound_update_and_session_isolation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            (directory / "esp_ota_ops.h").write_text(HEADER)
+            (directory / "esp_secure_boot.h").write_text(
+                "#include <stdbool.h>\nbool esp_secure_boot_enabled(void);\n"
+            )
+            (directory / "esp_timer.h").write_text(
+                "#include <stdint.h>\nint64_t esp_timer_get_time(void);\n"
+            )
+            (directory / "esp_err.h").write_text("typedef int esp_err_t;\n")
+            runner = directory / "runner.c"
+            runner.write_text(RUNNER)
+            check = directory / "check"
+            subprocess.run(
+                ["cc", "-Wall", "-Wextra", "-Werror", "-I", str(directory),
+                 str(ROOT / "main/update.c"), str(runner), "-o", str(check)],
+                check=True,
+            )
+            subprocess.run([str(check)], check=True)
+
+
+class BluetoothUpdateReply(unittest.IsolatedAsyncioTestCase):
+    async def test_fragmented_reply_is_selected_among_other_records(self):
+        responses = Responses()
+        responses.request_id = 42
+        responses.result = asyncio.get_running_loop().create_future()
+
+        def result(request_id, status):
+            return encode_record(RESULT.pack(b"CTG1", 1, 8, RESULT.size, request_id, status))
+
+        capture = encode_record(bytes(range(120)))
+        responses.receive(None, capture[:40])
+        responses.receive(None, capture[40:] + result(41, 0))
+        self.assertFalse(responses.result.done())
+
+        expected = result(42, 0x1503)
+        responses.receive(None, expected[:4])
+        self.assertFalse(responses.result.done())
+        responses.receive(None, expected[4:])
+        self.assertEqual(responses.result.result(), 0x1503)

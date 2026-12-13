@@ -34,11 +34,31 @@ For development recovery use the segmented release manifest. It preserves
 the existing NVS and is intended for unprovisioned boards. Production units
 need the separately authorized service or signed OTA path.
 
-For a provisioned receiver, `scripts/update_usb.py PORT SIGNED_APP.bin` stages
+For a provisioned receiver, `python3 scripts/update_usb.py PORT SIGNED_APP.bin` stages
 an application-only image over the running firmware's USB serial link. It
 writes the inactive slot, requires hardware Secure Boot, and selects the slot
 only after ESP-IDF accepts the signature. Restart after the uploader reports
 success. Verify both power-loss behavior and rollback on a dedicated test unit.
+
+For over-the-air updates, install `bleak` in a Python 3.11 or newer environment
+on the enrolled maintenance computer and run
+`python3 scripts/update_ble.py DEVICE SIGNED_APP.bin`. Use the
+receiver's Bluetooth address or its macOS Bluetooth UUID. The transfer uses
+the encrypted owner connection and reserves the inactive slot for that
+connection. Disconnecting or timing out aborts staging. On success, restart
+the receiver so that rollback-aware startup checks run.
+
+On the offline signing station, run
+`python3 scripts/sign_ota.py --private-key PRIVATE.pem --public-key PUBLIC.pem UNSIGNED_APP.bin SIGNED_APP.bin`.
+It uses
+`espsecure` Secure Boot v2, verifies against the provided public key, and
+prints the resulting SHA-256. Ship only the signed application over BLE.
+The first provisioned image must come from the board's production profile
+with the signed board identity and release version. The receiver checks the
+project name, board identity, increasing release version, and security version
+before selecting a candidate. Bootloader rollback remains available if a
+new image fails startup checks. Hardware anti-rollback eFuse policy is a
+separate factory decision.
 
 [ESP-IDF Secure Boot v2](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c5/security/secure-boot-v2.html) ·
 [ESP-IDF OTA and rollback](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c5/api-reference/system/ota.html) ·

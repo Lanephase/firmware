@@ -88,7 +88,7 @@ pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
         };
     }
     if decoded[5] == 7 {
-        if !from_usb || header != 20 || n < 24 || decoded[13..16] != [0; 3] {
+        if header != 20 || n < 24 || decoded[13..16] != [0; 3] {
             return Request::Ignore;
         }
         let data = &decoded[20..n - 4];

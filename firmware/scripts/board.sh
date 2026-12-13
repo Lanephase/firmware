@@ -31,3 +31,6 @@ build_dir="${CITS_BUILD_DIR:-$build_dir}"
 mkdir -p "$build_dir"
 build_dir="$(cd "$build_dir" && pwd)"
 idf_args=(-B "$build_dir" -D IDF_TARGET=esp32c5 -D "SDKCONFIG=$build_dir/sdkconfig" -D "SDKCONFIG_DEFAULTS=$defaults")
+if [[ "$variant" == production ]]; then
+  idf_args+=(-D "CITS_PRODUCTION_BOARD=$board")
+fi
