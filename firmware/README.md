@@ -170,10 +170,10 @@ board selection, offline signing, and the update commands.
 
 ### First Bluetooth pairing
 
-Open the 30-second pairing window using USB enrollment in a controlled
-environment. The headless receiver uses LE Secure Connections Just Works.
-Development builds may explicitly enable `CONFIG_CITS_AUTO_PAIR_UNOWNED`
-for a one-shot window on an unowned startup.
+Development builds open a 30-second pairing window on an unowned startup.
+Use these builds in a controlled environment. The headless receiver uses LE
+Secure Connections Just Works. Production builds disable the automatic window
+and require explicit USB enrollment.
 
 NimBLE stores the bonds in the 24 KiB NVS partition. An independent owner
 record controls access and is committed before an old bond is removed.
@@ -195,7 +195,7 @@ OTA layout and preserve the same 24 KiB NVS region.
 |---|---|---|---|
 | `xiao-esp32c5` | Seeed XIAO ESP32-C5 | none | tested |
 | `waveshare-c5-zero` | Waveshare ESP32-C5-Zero | 4 MB flash, external antenna on GPIO26, no LED | tested by the PR #37 author |
-| `waveshare-c5-touch-lcd-169` | Waveshare ESP32-C5-Touch-LCD-1.69 | 16 MiB flash, 240 × 280 ST7789V2 display, display and touch drivers pending | experimental |
+| `waveshare-c5-touch-lcd-169` | Waveshare ESP32-C5-Touch-LCD-1.69 | 16 MiB flash, 240 × 280 ST7789V2 display with CST816 touch and Lanephase UI | hardware qualification pending |
 | `joyit-sbc-esp32c5` | joy-it SBC-ESP32-C5 | 4 MB flash, no LED (WS2812) | untested |
 | `otm-i5r-r1` | OpenTrafficMap receiver node | no LED (WS2812-type chain) | untested |
 
@@ -209,6 +209,31 @@ To add a board, create its sdkconfig fragment, add the same ID to
 generated firmware and flash arguments against the board's hardware. The
 [Waveshare ESP32-C5-Touch-LCD-1.69 documentation](https://docs.waveshare.com/ESP32-C5-Touch-LCD-1.69)
 provides the hardware specifications and pinout for the display driver.
+
+### Receiver display and touch
+
+The Waveshare board profile enables the Lanephase UI. It renders boot,
+enrollment, link status, C-ITS receive rate, device information and update
+status from firmware state. The pairing QR encodes `lanephase://`. The app
+needs a handler for that scheme to open its setup flow.
+
+Development builds open an enrollment window on an unowned startup. The
+Waveshare display shows the six-digit BLE passkey during that window. Touch
+can open another window on an unowned unit or close an active local window.
+Production retains explicit USB enrollment. Touch cannot change the owner.
+A staged, verified update can be applied with **Neu starten**. Ordinary status
+screens dim after 30 seconds; the first touch wakes the screen without
+activating a control.
+
+For another display board, implement the interface in
+`main/ui/display.h` and select the UI in its board configuration. The state
+reducer and LVGL layout do not reference the Waveshare pins or touch controller.
+The present layout uses a 240 × 280 reference canvas and scales to the display
+dimensions reported by the board. The status UI continues to operate if only
+touch is unavailable. A failed display initialization leaves USB, BLE and
+capture available. The reusable logo source and RGB565 sprite are in
+`main/ui/`.
+
 
 A special-feature firmware is an sdkconfig fragment in `variants/<name>.defaults`
 plus a `firmwares` entry in `images.json`; build it locally with

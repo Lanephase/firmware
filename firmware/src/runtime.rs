@@ -36,6 +36,7 @@ unsafe extern "C" {
     ) -> i32;
     fn cits_platform_update_reply(data: *const u8, len: usize, epoch: u32) -> bool;
     fn cits_platform_update_expire();
+    fn cits_platform_ui_packets(pps: u32);
     fn cits_platform_led();
     fn cits_platform_enter() -> u32;
     fn cits_platform_exit(state: u32);
@@ -477,6 +478,7 @@ async fn statistics() {
             ble_tx_phy: platform.ble_tx_phy.min(u8::MAX as u32) as u8,
             ble_rx_phy: platform.ble_rx_phy.min(u8::MAX as u32) as u8,
         };
+        unsafe { cits_platform_ui_packets(stats.capture_pps) };
         previous = platform;
         previous_wifi = wifi;
         previous_capture = capture;

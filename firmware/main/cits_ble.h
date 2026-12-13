@@ -44,3 +44,5 @@ void cits_ble_get_stats(cits_ble_stats_t *out);
  * The window is consumed as soon as the first unknown peer connects, whether
  * pairing succeeds or fails. */
 void cits_ble_begin_enrollment(void);
+void cits_ble_touch_enrollment(bool open);
+bool cits_ble_short_id(char out[8]);

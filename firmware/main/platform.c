@@ -4,6 +4,7 @@
 #include "platform.h"
 #include "cits_ble.h"
 #include "tx_custom.h"
+#include "ui/ui.h"
 #include <string.h>
 #include <stdatomic.h>
 #include "driver/gpio.h"
@@ -260,6 +261,8 @@ bool cits_platform_update_reply(const uint8_t *data, size_t len, uint32_t epoch)
 
 void cits_platform_update_expire(void) { cits_update_expire(); }
 
+void cits_platform_ui_packets(uint32_t pps) { cits_ui_packets(pps); }
+
 static void sniffer(void *buf, wifi_promiscuous_pkt_type_t type) {
     const wifi_promiscuous_pkt_t *packet = buf;
     if (!packet || type == WIFI_PKT_MISC || packet->rx_ctrl.rx_state != 0) return;
@@ -338,6 +341,7 @@ int32_t cits_platform_start(void) {
             reject_pending_ota();
             return ESP_FAIL;
         }
+        cits_ui_confirm_ota();
     }
     return ESP_OK;
 }
@@ -345,11 +349,14 @@ void app_main(void) {
     executor_task = xTaskGetCurrentTaskHandle();
     esp_log_level_set("*", ESP_LOG_NONE);
     ESP_ERROR_CHECK(esp_event_loop_create_default());
+    cits_ui_start();
     esp_err_t err = nvs_flash_init();
     if (err != ESP_OK) {
+        cits_ui_pairing_changed((cits_ui_pairing_t){ .link = CITS_LINK_ERROR });
         reject_pending_ota();
         esp_rom_printf("CITS recovery: NVS init failed (%d); storage preserved.\n", (int)err);
         return;
     }
+    cits_ui_check_ota();
     cits_rs_run();
 }
