@@ -167,20 +167,16 @@ bootloader selects `ota_0`. OTA transfer requires a separate update client.
 
 ### First Bluetooth pairing
 
-When a board starts with an empty bond store, it accepts its first BLE connection
-for pairing during a 30-second window. Start pairing from a BLE client during
-this window. The board requests security when the client connects. This works
-on boards without a display and uses LE Secure Connections Just Works, so only
-power up an unpaired board where you control which nearby device connects first.
-If the window expires or the first attempt fails, restart the unpaired board
-to try again. The current Android app still supports its USB-assisted enrollment
-flow. Use that flow to replace or recover an existing owner bond.
+Open the 30-second pairing window using USB enrollment in a controlled
+environment. The headless receiver uses LE Secure Connections Just Works.
+Development builds may explicitly enable `CONFIG_CITS_AUTO_PAIR_UNOWNED`
+for a one-shot window on an unowned startup.
 
-NimBLE stores the bond in the shared 24 KiB `nvs` partition at `0x9000`. The
-firmware retains one owner and reserves a second bond slot for replacement.
-Startup enrollment uses the existing bond store and writes no separate provisioning
-record. When increasing the bond limit or adding persisted settings, check NVS
-usage (`nvs_get_stats`) with the store populated on the target board.
+NimBLE stores the bonds in the 24 KiB NVS partition. An independent owner
+record controls access and is committed before an old bond is removed.
+An NVS initialization failure preserves flash contents and stops the application.
+Use the [production security and recovery guide](PRODUCTION.md) for the factory
+layout and provisioning prerequisites.
 
 ## Boards and variants
 

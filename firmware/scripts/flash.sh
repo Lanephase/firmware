@@ -17,6 +17,10 @@ if [[ ! "$baud" =~ ^[1-9][0-9]*$ ]]; then
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/board.sh
+if [[ "$variant" == production ]]; then
+  echo "Production images require signed factory provisioning; serial recovery flashing is disabled." >&2
+  exit 2
+fi
 # No erase-flash and no merged image: leave the NVS partition untouched.
 # Explicit target selection supports flashing directly from a fresh checkout.
 exec idf.py "${idf_args[@]}" -p "$port" -b "$baud" flash

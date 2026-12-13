@@ -1,0 +1,32 @@
+name: Firmware
+
+on:
+  pull_request:
+    paths: ['firmware/**', '.github/workflows/firmware.yml']
+  push:
+    branches: [main]
+    paths: ['firmware/**', '.github/workflows/firmware.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build the pinned ESP-IDF environment
+        run: docker build --tag lanephase-firmware-ci firmware
+      - name: Verify scripts and build every board image
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE/firmware:/project" lanephase-firmware-ci bash -euc '
+              python3 -m unittest discover -s tests
+              cargo test --locked --features firmware
+              cargo fmt --check
+              cargo clippy --locked --all-targets --features firmware -- -D warnings
+              python3 scripts/build_images.py --version 0.4.0-ci --out /tmp/firmware-images
+            '

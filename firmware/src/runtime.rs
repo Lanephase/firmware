@@ -26,6 +26,7 @@ unsafe extern "C" {
     fn cits_platform_stats(out: *mut PlatformStats);
     fn cits_platform_tx(data: *const u8, len: usize, system_sequence: bool);
     fn cits_platform_enroll();
+    fn cits_platform_update(operation: u8, value: u32, data: *const u8, length: usize) -> i32;
     fn cits_platform_led();
     fn cits_platform_enter() -> u32;
     fn cits_platform_exit(state: u32);
@@ -343,6 +344,20 @@ async fn input(usb: bool) {
                     unsafe { cits_platform_enroll() };
                     let status = ENROLL_DONE.wait().await;
                     let n = wire::encode_enrollment(&mut out, status).unwrap();
+                    let _ = emit(&out[..n], true, true);
+                }
+                Request::Update {
+                    id,
+                    operation,
+                    value,
+                    data,
+                } => {
+                    // This request only reaches the USB input task. The IDF
+                    // updater owns the flash handle and validates the image.
+                    let status = unsafe {
+                        cits_platform_update(operation, value, data.as_ptr(), data.len())
+                    };
+                    let n = wire::encode_update_result(&mut out, id, status).unwrap();
                     let _ = emit(&out[..n], true, true);
                 }
                 Request::Ignore => {}

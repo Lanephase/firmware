@@ -19,6 +19,7 @@
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
+#include "nvs.h"
 #include "os/os_mbuf.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
@@ -84,11 +85,15 @@ static _Atomic bool notify_enabled;
 static _Atomic bool link_secured;
 static enum enrollment_mode enrollment_mode;
 static bool startup_enrollment_checked;
+static bool owner_store_ready;
+static bool owner_valid;
+static ble_addr_t owner;
+static _Atomic bool host_ready;
 static int64_t enrollment_deadline_us;
 static uint16_t enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
 static uint8_t own_addr_type;
 
-static void advertise(void);
+static bool advertise(void);
 static void enroll_on_host(struct ble_npl_event *event);
 static struct ble_npl_event enroll_event;
 static _Atomic uint32_t connection_epoch;
@@ -168,16 +173,59 @@ static enum enrollment_mode take_enrollment(void)
     return esp_timer_get_time() <= enrollment_deadline_us ? mode : ENROLLMENT_CLOSED;
 }
 
-static void delete_other_bonds(const ble_addr_t *retained_peer)
+static esp_err_t save_owner(const ble_addr_t *peer)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("cits-owner", NVS_READWRITE, &handle);
+    if (err != ESP_OK) return err;
+    err = nvs_set_blob(handle, "peer-v1", peer, sizeof(*peer));
+    if (err == ESP_OK) err = nvs_commit(handle);
+    nvs_close(handle);
+    if (err == ESP_OK) {
+        owner = *peer;
+        owner_valid = peer->type != UINT8_MAX;
+    }
+    return err;
+}
+
+static void load_owner(void)
+{
+    nvs_handle_t handle;
+    esp_err_t err = nvs_open("cits-owner", NVS_READONLY, &handle);
+    if (err == ESP_OK) {
+        size_t length = sizeof(owner);
+        err = nvs_get_blob(handle, "peer-v1", &owner, &length);
+        nvs_close(handle);
+        if (err == ESP_OK) {
+            owner_store_ready = length == sizeof(owner);
+            owner_valid = owner_store_ready && owner.type != UINT8_MAX && peer_is_bonded(&owner);
+            return;
+        }
+    }
+    if (err != ESP_ERR_NVS_NOT_FOUND) return;
+
+    /* A single legacy bond has an unambiguous owner. Multiple bonds require
+     * an explicit USB enrollment; never choose one by storage order. */
+    ble_addr_t peers[CITS_BLE_MAX_BONDS];
+    int count = 0;
+    if (ble_store_util_bonded_peers(peers, &count, CITS_BLE_MAX_BONDS) != 0) return;
+    const ble_addr_t unowned = { .type = UINT8_MAX };
+    owner_store_ready = save_owner(count == 1 ? &peers[0] : &unowned) == ESP_OK;
+}
+
+static int delete_other_bonds(const ble_addr_t *retained_peer)
 {
     ble_addr_t peers[CITS_BLE_MAX_BONDS];
     int num_peers = 0;
-    if (ble_store_util_bonded_peers(peers, &num_peers, CITS_BLE_MAX_BONDS) != 0) return;
+    int rc = ble_store_util_bonded_peers(peers, &num_peers, CITS_BLE_MAX_BONDS);
+    if (rc != 0) return rc;
     for (int i = 0; i < num_peers; ++i) {
-        if (ble_addr_cmp(&peers[i], retained_peer) != 0) {
-            (void)ble_store_util_delete_peer(&peers[i]);
+        if (retained_peer == NULL || ble_addr_cmp(&peers[i], retained_peer) != 0) {
+            rc = ble_store_util_delete_peer(&peers[i]);
+            if (rc != 0) return rc;
         }
     }
+    return 0;
 }
 
 static int gatt_access(uint16_t connection_handle, uint16_t attr_handle,
@@ -262,10 +310,15 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             return 0;
         }
 
-        if (mode == ENROLLMENT_ON_STARTUP || peer_is_bonded(&desc.peer_id_addr)) {
+        if (mode == ENROLLMENT_ON_STARTUP ||
+            (owner_valid && ble_addr_cmp(&owner, &desc.peer_id_addr) == 0 &&
+             peer_is_bonded(&desc.peer_id_addr))) {
             /* Request pairing for a fresh device, or restore security for the
              * stored owner. A central only needs to connect on first use. */
             rc = ble_gap_security_initiate(event->connect.conn_handle);
+            if (mode == ENROLLMENT_ON_STARTUP) {
+                enrollment_conn_handle = event->connect.conn_handle;
+            }
             if (rc == 0 || (mode == ENROLLMENT_ON_STARTUP && rc == BLE_HS_EALREADY)) return 0;
         }
 
@@ -286,15 +339,25 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             (void)ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             return 0;
         }
+        if (enrollment_conn_handle == event->enc_change.conn_handle) {
+            /* Authorize only the committed identity. A failed cleanup cannot
+             * grant a previous bond access and is retried at USB enrollment. */
+            if (!peer_is_bonded(&desc.peer_id_addr) || save_owner(&desc.peer_id_addr) != ESP_OK) {
+                enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+                (void)ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+                return 0;
+            }
+            (void)delete_other_bonds(&owner);
+        }
+        enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+        if (!owner_valid || ble_addr_cmp(&owner, &desc.peer_id_addr) != 0) {
+            link_secured = false;
+            (void)ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
+            return 0;
+        }
         link_secured = true;
         refresh_link_stats(event->enc_change.conn_handle);
         request_fast_connection(event->enc_change.conn_handle);
-        if (enrollment_conn_handle == event->enc_change.conn_handle) {
-            /* NimBLE can retain two bonds temporarily. Commit replacement only
-             * after pairing succeeded, preserving the old owner on failure. */
-            delete_other_bonds(&desc.peer_id_addr);
-        }
-        enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
         return 0;
 
     case BLE_GAP_EVENT_CONN_UPDATE:
@@ -310,16 +373,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         return 0;
 
     case BLE_GAP_EVENT_REPEAT_PAIRING:
-        if (enrollment_conn_handle == event->repeat_pairing.conn_handle &&
-            ble_gap_conn_find(event->repeat_pairing.conn_handle, &desc) == 0) {
-            /* Android can retain keys after firmware was reflashed or erased.
-             * During this USB-authorized attempt only, remove the conflicting
-             * firmware key and let NimBLE complete a fresh bond. */
-            if (ble_store_util_delete_peer(&desc.peer_id_addr) == 0) {
-                return BLE_GAP_REPEAT_PAIRING_RETRY;
-            }
-        }
-        /* Never silently replace a stored identity during normal operation. */
+        /* Preserve the active owner's keys if a replacement attempt fails. */
         return BLE_GAP_REPEAT_PAIRING_IGNORE;
 
     case BLE_GAP_EVENT_DISCONNECT:
@@ -353,26 +407,26 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     }
 }
 
-static void advertise(void)
+static bool advertise(void)
 {
     struct ble_hs_adv_fields adv_fields = {0};
     adv_fields.flags = BLE_HS_ADV_F_DISC_GEN | BLE_HS_ADV_F_BREDR_UNSUP;
     adv_fields.uuids128 = (ble_uuid128_t *)&service_uuid;
     adv_fields.num_uuids128 = 1;
     adv_fields.uuids128_is_complete = 1;
-    if (ble_gap_adv_set_fields(&adv_fields) != 0) return;
+    if (ble_gap_adv_set_fields(&adv_fields) != 0) return false;
 
     struct ble_hs_adv_fields rsp_fields = {0};
     const char *name = ble_svc_gap_device_name();
     rsp_fields.name = (uint8_t *)name;
     rsp_fields.name_len = strlen(name);
     rsp_fields.name_is_complete = 1;
-    if (ble_gap_adv_rsp_set_fields(&rsp_fields) != 0) return;
+    if (ble_gap_adv_rsp_set_fields(&rsp_fields) != 0) return false;
 
     struct ble_gap_adv_params params = {0};
     params.conn_mode = BLE_GAP_CONN_MODE_UND;
     params.disc_mode = BLE_GAP_DISC_MODE_GEN;
-    (void)ble_gap_adv_start(own_addr_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL);
+    return ble_gap_adv_start(own_addr_type, NULL, BLE_HS_FOREVER, &params, gap_event, NULL) == 0;
 }
 
 static void on_sync(void)
@@ -381,17 +435,22 @@ static void on_sync(void)
     if (ble_hs_id_infer_auto(0, &own_addr_type) != 0) return;
     if (!startup_enrollment_checked) {
         startup_enrollment_checked = true;
+        load_owner();
+#if CONFIG_CITS_AUTO_PAIR_UNOWNED
         ble_addr_t peers[CITS_BLE_MAX_BONDS];
         int num_peers = 0;
         /* A host resync must not reopen the window. A store error must not be
          * treated as an empty store. */
-        if (enrollment_mode == ENROLLMENT_CLOSED &&
+        if (owner_store_ready && enrollment_mode == ENROLLMENT_CLOSED &&
             ble_store_util_bonded_peers(peers, &num_peers, CITS_BLE_MAX_BONDS) == 0 && num_peers == 0) {
             arm_enrollment(ENROLLMENT_ON_STARTUP);
         }
+#endif
     }
-    advertise();
+    atomic_store(&host_ready, advertise() && owner_store_ready);
 }
+
+bool cits_ble_host_ready(void) { return atomic_load(&host_ready); }
 
 static void host_task(void *param)
 {
@@ -549,7 +608,8 @@ esp_err_t cits_ble_init(cits_ble_rx_callback_t callback)
     ble_npl_event_init(&enroll_event, enroll_on_host, NULL);
 
     ble_hs_cfg.sync_cb = on_sync;
-    ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
+    /* Keep NimBLE from evicting the active owner on store pressure. */
+    ble_hs_cfg.store_status_cb = NULL;
     ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
     ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_mitm = 0; /* Headless boards use LE Secure Connections Just Works. */
@@ -584,6 +644,10 @@ void cits_ble_begin_enrollment(void)
 static void enroll_on_host(struct ble_npl_event *event)
 {
     (void)event;
+    if (!owner_store_ready || delete_other_bonds(owner_valid ? &owner : NULL) != 0) {
+        cits_rs_enroll_done(ESP_FAIL);
+        return;
+    }
     if (conn_handle != CITS_BLE_INVALID_CONN_HANDLE) {
         (void)ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     }

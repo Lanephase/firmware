@@ -315,3 +315,28 @@ fn statistics_layout_and_crc_are_stable() {
         u32::from_le_bytes(raw[raw.len() - 4..].try_into().unwrap())
     );
 }
+#[test]
+fn firmware_update_is_usb_only_and_checks_record_shape() {
+    let mut request = b"CTG1\x01\x07\x14\x00".to_vec();
+    request.extend_from_slice(&43_u32.to_le_bytes());
+    request.extend_from_slice(&[2, 0, 0, 0]);
+    request.extend_from_slice(&1024_u32.to_le_bytes());
+    request.extend_from_slice(&[1, 2, 3]);
+    request.extend_from_slice(&crc32(&request).to_le_bytes());
+
+    assert_eq!(
+        parse_record(&request, true),
+        Request::Update {
+            id: 43,
+            operation: 2,
+            value: 1024,
+            data: &[1, 2, 3],
+        }
+    );
+    assert_eq!(parse_record(&request, false), Request::Ignore);
+    request[13] = 1;
+    let n = request.len();
+    let crc = crc32(&request[..n - 4]);
+    request[n - 4..].copy_from_slice(&crc.to_le_bytes());
+    assert_eq!(parse_record(&request, true), Request::Ignore);
+}

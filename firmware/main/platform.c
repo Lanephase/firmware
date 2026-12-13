@@ -8,6 +8,9 @@
 #include <stdatomic.h>
 #include "driver/gpio.h"
 #include "driver/usb_serial_jtag.h"
+#include "esp_ota_ops.h"
+#include "esp_rom_sys.h"
+#include "esp_system.h"
 #include "esp_check.h"
 #include "esp_event.h"
 #include "esp_log.h"
@@ -240,6 +243,14 @@ void cits_platform_ble_disconnected(void) {
 }
 void cits_platform_enroll(void) { cits_ble_begin_enrollment(); }
 
+extern int32_t cits_update_command(uint8_t operation, uint32_t value,
+                                   const uint8_t *data, size_t length);
+
+int32_t cits_platform_update(uint8_t operation, uint32_t value, const uint8_t *data, size_t length)
+{
+    return cits_update_command(operation, value, data, length);
+}
+
 static void sniffer(void *buf, wifi_promiscuous_pkt_type_t type) {
     const wifi_promiscuous_pkt_t *packet = buf;
     if (!packet || type == WIFI_PKT_MISC || packet->rx_ctrl.rx_state != 0) return;
@@ -268,6 +279,18 @@ static esp_err_t wifi_start(void) {
     phy_change_channel(CONFIG_CITS_RX_FREQUENCY_MHZ, 1, 0, 0);
     return ESP_OK;
 }
+static bool ota_pending_verification(void) {
+    esp_ota_img_states_t state;
+    return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+           state == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
+static void reject_pending_ota(void) {
+    if (!ota_pending_verification()) return;
+    (void)esp_ota_mark_app_invalid_rollback_and_reboot();
+    esp_restart();
+}
+
 int32_t cits_platform_start(void) {
     usb_serial_jtag_driver_config_t usb = { .rx_buffer_size = 1024, .tx_buffer_size = ENCODED_MAX };
     ESP_RETURN_ON_ERROR(usb_serial_jtag_driver_install(&usb), TAG, "USB");
@@ -296,16 +319,28 @@ int32_t cits_platform_start(void) {
         xTaskCreate(radio_worker, "radio-tx", 4096, NULL, 4, NULL) != pdPASS) return ESP_ERR_NO_MEM;
     ESP_RETURN_ON_ERROR(cits_ble_init(ble_rx), TAG, "BLE");
     ESP_RETURN_ON_ERROR(esp_timer_start_periodic(stats_timer, 1000000), TAG, "stats start");
-    return wifi_start();
+    ESP_RETURN_ON_ERROR(wifi_start(), TAG, "Wi-Fi");
+    if (ota_pending_verification()) {
+        const int64_t deadline = esp_timer_get_time() + 5000000;
+        while (!cits_ble_host_ready() && esp_timer_get_time() < deadline) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+        }
+        if (!cits_ble_host_ready() || esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
+            reject_pending_ota();
+            return ESP_FAIL;
+        }
+    }
+    return ESP_OK;
 }
 void app_main(void) {
     executor_task = xTaskGetCurrentTaskHandle();
     esp_log_level_set("*", ESP_LOG_NONE);
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        ESP_ERROR_CHECK(nvs_flash_erase()); err = nvs_flash_init();
+    if (err != ESP_OK) {
+        reject_pending_ota();
+        esp_rom_printf("CITS recovery: NVS init failed (%d); storage preserved.\n", (int)err);
+        return;
     }
-    ESP_ERROR_CHECK(err);
     cits_rs_run();
 }

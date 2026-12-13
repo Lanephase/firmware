@@ -52,6 +52,12 @@ pub enum Request<'a> {
         status: i32,
     },
     Enroll,
+    Update {
+        id: u32,
+        operation: u8,
+        value: u32,
+        data: &'a [u8],
+    },
     Ignore,
 }
 
@@ -80,6 +86,24 @@ pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
         } else {
             Request::Ignore
         };
+    }
+    if decoded[5] == 7 {
+        if !from_usb || header != 20 || n < 24 || decoded[13..16] != [0; 3] {
+            return Request::Ignore;
+        }
+        let data = &decoded[20..n - 4];
+        let operation = decoded[12];
+        if (operation == 2 && !data.is_empty() && data.len() <= 1024)
+            || (matches!(operation, 1 | 3 | 4) && data.is_empty())
+        {
+            return Request::Update {
+                id: u32_at(decoded, 8),
+                operation,
+                value: u32_at(decoded, 16),
+                data,
+            };
+        }
+        return Request::Ignore;
     }
     if !tx {
         return Request::Ignore;
@@ -243,6 +267,14 @@ impl<'a> Encoder<'a> {
 }
 fn header(kind: u8, len: u16) -> [u8; 8] {
     [b'C', b'T', b'G', b'1', 1, kind, len as u8, (len >> 8) as u8]
+}
+
+pub fn encode_update_result(out: &mut [u8], id: u32, status: i32) -> Result<usize, BufferTooSmall> {
+    let mut encoder = Encoder::new(out)?;
+    encoder.bytes(&header(8, 16))?;
+    encoder.bytes(&id.to_le_bytes())?;
+    encoder.bytes(&status.to_le_bytes())?;
+    encoder.finish()
 }
 
 #[derive(Clone, Copy, Default)]

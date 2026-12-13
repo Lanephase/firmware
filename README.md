@@ -1,5 +1,9 @@
 # CITS-to-go
 
+The [Lanephase firmware fork](https://github.com/Lanephase/firmware) is based on
+[CITS-to-go by sascha8a](https://codeberg.org/sascha8a/cits-to-go). It preserves
+the upstream history and GPL-3.0 license.
+
 **CITS-to-go** is a portable C-ITS capture/transmit bridge built around a Seeed Studio XIAO ESP32-C5 and an Android phone.
 
 The ESP32-C5 firmware listens for C-ITS packets, forwards them over USB serial, and the Android app can save the captured data as PCAP and forward the packets to an MQTT broker using the same packet-topic style as the original OpenTrafficMap receiver firmware.

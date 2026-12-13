@@ -31,6 +31,7 @@ enum {
 };
 
 esp_err_t cits_ble_init(cits_ble_rx_callback_t callback);
+bool cits_ble_host_ready(void);
 bool cits_ble_write(const uint8_t *data, size_t len, bool control);
 void cits_ble_get_stats(cits_ble_stats_t *out);
 

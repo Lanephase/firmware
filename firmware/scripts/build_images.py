@@ -87,18 +87,31 @@ def build(job, out):
         raise SystemExit(f"{target} was not generated")
 
 
-def manifest(catalog, jobs, out):
+def manifest(catalog, jobs, out, version):
     images = []
     for job in jobs:
         data = (out / job["file"]).read_bytes()
+        board, firmware = job["board"]["id"], job["firmware"]["id"]
+        build_dir = ROOT / f"build-release-{firmware}-{board}"
+        args = json.loads((build_dir / "flasher_args.json").read_text())
+        segments = []
+        for offset, path in args["flash_files"].items():
+            start = int(offset, 0)
+            size = (build_dir / path).stat().st_size
+            if size == 0 or start + size > len(data):
+                raise SystemExit(f"Invalid flash segment for {job['file']}: {path}")
+            segments.append({"offset": start, "size": size})
+        segments.sort(key=lambda segment: segment["offset"])
         images.append({
             "firmware": job["firmware"]["id"], "name": job["firmware"]["name"],
             "description": job["firmware"]["description"], "board": job["board"]["id"],
             "chip": "esp32c5", "file": job["file"], "size": len(data),
             "sha256": hashlib.sha256(data).hexdigest(),
+            "segments": segments,
         })
     used = {image["board"] for image in images}
-    return {"schema": SCHEMA, "boards": [b for b in catalog["boards"] if b["id"] in used],
+    return {"schema": SCHEMA, "version": version,
+            "boards": [b for b in catalog["boards"] if b["id"] in used],
             "images": images}
 
 
@@ -114,7 +127,8 @@ def main():
     for job in jobs:
         print(f"Building {job['file']}", flush=True)
         build(job, out)
-    (out / MANIFEST_NAME).write_text(json.dumps(manifest(catalog, jobs, out), indent=2) + "\n")
+    (out / MANIFEST_NAME).write_text(
+        json.dumps(manifest(catalog, jobs, out, args.version), indent=2) + "\n")
     print(f"Wrote {len(jobs)} images and {MANIFEST_NAME} to {out}")
 
 

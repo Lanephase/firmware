@@ -1,5 +1,13 @@
 menu "CITS-to-go Configuration"
 
+    config CITS_AUTO_PAIR_UNOWNED
+        bool "Automatically open pairing on unowned startup (development)"
+        default n
+        help
+            For controlled lab use only. The first central to connect during
+            the startup window may claim the device via Just Works pairing.
+            With this disabled, the USB enrollment command must open pairing.
+
     config CITS_RX_FREQUENCY_MHZ
         int "C-ITS receive/transmit frequency in MHz"
         range 5860 5900

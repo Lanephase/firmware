@@ -9,6 +9,10 @@ cargo clippy --locked --all-targets --features firmware -- -D warnings
 # Selecting the target through CMake also initializes a fresh sdkconfig, without
 # set-target's implicit fullclean (which rejects a Cargo-only build directory).
 idf.py "${idf_args[@]}" build
+if [[ "$variant" == production ]]; then
+  echo "Unsigned provisioning inputs are in $build_dir. Sign them offline before provisioning."
+  exit 0
+fi
 mkdir -p dist
 dist_dir="$PWD/dist"
 (
