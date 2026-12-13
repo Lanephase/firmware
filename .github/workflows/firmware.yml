@@ -31,11 +31,13 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
         run: python3 scripts/ci/firmware_paths.py "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
-      - name: Check pull request title
+      - name: Check squash commit message
         if: github.event_name == 'pull_request'
         env:
           TITLE: ${{ github.event.pull_request.title }}
-        run: printf '%s\n' "$TITLE" | sh scripts/hooks/check-commit-message.sh /dev/stdin
+          BODY: ${{ github.event.pull_request.body }}
+          CONVENTIONAL_ONLY: "1"
+        run: printf '%s\n\n%s\n' "$TITLE" "$BODY" | sh scripts/hooks/check-commit-message.sh /dev/stdin
       - run: npm exec --yes --package=lefthook@2.2.2 -- lefthook validate
 
   dependency-policy:

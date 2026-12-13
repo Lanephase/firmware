@@ -23,9 +23,11 @@ fail() {
 
 # Merge, fixup and squash commits are not checked. Their form is dictated by
 # git and is resolved during the rebase anyway.
-case "$subject" in
-    "Merge "*|"Revert \""*|"fixup!"*|"squash!"*|"amend!"*) exit 0 ;;
-esac
+if [ "${CONVENTIONAL_ONLY:-0}" = 0 ]; then
+    case "$subject" in
+        "Merge "*|"Revert \""*|"fixup!"*|"squash!"*|"amend!"*) exit 0 ;;
+    esac
+fi
 
 # --- Conventional Commits -------------------------------------------------
 types='feat|fix|docs|style|refactor|perf|test|build|ci|chore|revert'
@@ -49,7 +51,7 @@ fi
 # "Generated with" line. The setting attribution.commit = "" is meant to switch
 # that off but does not take effect reliably. Hence block it hard here.
 if printf '%s\n' "$body" |
-    grep -Eiq '^[[:space:]]*co-authored-by:.*(claude|anthropic|noreply@anthropic\.com)'; then
+    grep -Eiq '^[[:space:]]*co-authored-by:.*(claude|anthropic|codex|openai|github copilot)'; then
     fail "The message contains an AI attribution trailer." \
         "Remove the Co-Authored-By line." \
         "" \
