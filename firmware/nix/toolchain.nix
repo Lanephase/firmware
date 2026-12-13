@@ -3,21 +3,21 @@ let
   downloads = {
     x86_64-linux = {
       arch = "x86_64";
-      sha256 = "516abd1c8e9646d8b846f180d7c06d95494822df93aa967e097c6591f6e4d4d6";
+      sha256 = "ace5aae6afe98f754947be043d40173e2e22ace57754b11a394b7238eefa01cf";
     };
     aarch64-linux = {
       arch = "aarch64";
-      sha256 = "d38feff577a343a9b0bab2d546e2b0c8ff7e3e6785dec941e8ea567b5c7a23b1";
+      sha256 = "90cccb3ef035f016836dd7c292528b27333a716d42b9361a68005d178c0f70bf";
     };
   };
   download = downloads.${pkgs.stdenv.hostPlatform.system};
 in
 pkgs.stdenvNoCC.mkDerivation {
   pname = "riscv32-esp-elf";
-  version = "15.2.0_20250929";
+  version = "15.2.0_20251204";
   # URLs and SHA-256 values are from tools/tools.json at the pinned IDF revision.
   src = pkgs.fetchurl {
-    url = "https://github.com/espressif/crosstool-NG/releases/download/esp-15.2.0_20250929/riscv32-esp-elf-15.2.0_20250929-${download.arch}-linux-gnu.tar.xz";
+    url = "https://github.com/espressif/crosstool-NG/releases/download/esp-15.2.0_20251204/riscv32-esp-elf-15.2.0_20251204-${download.arch}-linux-gnu.tar.xz";
     inherit (download) sha256;
   };
   nativeBuildInputs = [ pkgs.autoPatchelfHook ];

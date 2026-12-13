@@ -1,6 +1,6 @@
 # Sourced by build.sh and flash.sh. Reads CITS_BOARD (default: xiao-esp32c5) and
-# CITS_VARIANT (optional) and sets build_dir and idf_args for idf.py. Every
-# build gets its own sdkconfig so profiles never leak into each other.
+# CITS_VARIANT (optional) and sets build_dir and idf_args for idf.py. Board and
+# variant builds get separate sdkconfig files, including inside the Nix root.
 default_board=xiao-esp32c5
 board="${CITS_BOARD:-$default_board}"
 variant="${CITS_VARIANT:-}"
@@ -12,6 +12,7 @@ if [[ ! "$board" =~ ^[a-z0-9-]+$ || ! -f "boards/$board.defaults" ]]; then
 fi
 defaults="sdkconfig.defaults;boards/$board.defaults"
 suffix=""
+variant_suffix=""
 [[ "$board" == "$default_board" ]] || suffix="-$board"
 if [[ -n "$variant" ]]; then
   if [[ ! "$variant" =~ ^[a-z0-9-]+$ || ! -f "variants/$variant.defaults" ]]; then
@@ -19,9 +20,14 @@ if [[ -n "$variant" ]]; then
     exit 2
   fi
   defaults="$defaults;variants/$variant.defaults"
-  suffix="$suffix+$variant"
+  variant_suffix="+$variant"
+  suffix="$suffix$variant_suffix"
 fi
-build_dir="${CITS_BUILD_DIR:-build$suffix}"
+build_dir="build$suffix"
+if [[ -n "${CITS_BUILD_ROOT:-}" ]]; then
+  build_dir="$CITS_BUILD_ROOT/$board$variant_suffix"
+fi
+build_dir="${CITS_BUILD_DIR:-$build_dir}"
 mkdir -p "$build_dir"
 build_dir="$(cd "$build_dir" && pwd)"
 idf_args=(-B "$build_dir" -D IDF_TARGET=esp32c5 -D "SDKCONFIG=$build_dir/sdkconfig" -D "SDKCONFIG_DEFAULTS=$defaults")

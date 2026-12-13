@@ -38,6 +38,12 @@
 #define CITS_BLE_CONTROL_RESERVE 2u
 #define CITS_BLE_NOTIFY_MAX 512u
 
+enum enrollment_mode {
+    ENROLLMENT_CLOSED,
+    ENROLLMENT_ON_STARTUP,
+    ENROLLMENT_OVER_USB,
+};
+
 typedef struct {
     uint16_t conn_handle;
     uint32_t epoch;
@@ -76,7 +82,8 @@ static uint16_t tx_value_handle;
 static _Atomic uint16_t conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
 static _Atomic bool notify_enabled;
 static _Atomic bool link_secured;
-static bool enrollment_armed;
+static enum enrollment_mode enrollment_mode;
+static bool startup_enrollment_checked;
 static int64_t enrollment_deadline_us;
 static uint16_t enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
 static uint8_t own_addr_type;
@@ -146,6 +153,19 @@ static bool peer_is_bonded(const ble_addr_t *peer_id_addr)
         if (ble_addr_cmp(&peers[i], peer_id_addr) == 0) return true;
     }
     return false;
+}
+
+static void arm_enrollment(enum enrollment_mode mode)
+{
+    enrollment_deadline_us = esp_timer_get_time() + CITS_BLE_ENROLLMENT_WINDOW_US;
+    enrollment_mode = mode;
+}
+
+static enum enrollment_mode take_enrollment(void)
+{
+    const enum enrollment_mode mode = enrollment_mode;
+    enrollment_mode = ENROLLMENT_CLOSED;
+    return esp_timer_get_time() <= enrollment_deadline_us ? mode : ENROLLMENT_CLOSED;
 }
 
 static void delete_other_bonds(const ble_addr_t *retained_peer)
@@ -218,7 +238,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     int rc;
 
     switch (event->type) {
-    case BLE_GAP_EVENT_CONNECT:
+    case BLE_GAP_EVENT_CONNECT: {
         if (event->connect.status != 0) {
             advertise();
             return 0;
@@ -234,41 +254,24 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         }
         refresh_link_stats(event->connect.conn_handle);
 
-        if (peer_is_bonded(&desc.peer_id_addr)) {
-            /* Re-enrolling the existing owner is harmless and consumes the
-             * temporary enrollment window without replacing its bond. */
-            if (enrollment_armed && esp_timer_get_time() <= enrollment_deadline_us) {
-                enrollment_armed = false;
-                enrollment_deadline_us = 0;
-                enrollment_conn_handle = event->connect.conn_handle;
-                /* Android may have lost its side of this bond and be starting
-                 * fresh pairing. Let it drive SMP; the encrypted GATT probe
-                 * sent after enrollment verifies a still-valid bond. */
-                return 0;
-            }
-            rc = ble_gap_security_initiate(event->connect.conn_handle);
-            if (rc != 0) {
-                (void)ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
-            }
-            return 0;
-        }
-
-        if (enrollment_armed && esp_timer_get_time() <= enrollment_deadline_us) {
-            /* Enrollment is deliberately one-shot: the first unknown peer owns
-             * this attempt. Android createBond() initiated this connection and
-             * must remain the sole SMP initiator; initiating security here too
-             * leaves Android waiting for pairing UI confirmation. */
-            enrollment_armed = false;
-            enrollment_deadline_us = 0;
+        const enum enrollment_mode mode = take_enrollment();
+        if (mode == ENROLLMENT_OVER_USB) {
+            /* The USB enrollment client drives SMP with Android createBond()
+             * and may be recovering a stale bond for a known peer. */
             enrollment_conn_handle = event->connect.conn_handle;
             return 0;
         }
 
-        enrollment_armed = false;
-        enrollment_deadline_us = 0;
-        /* Unknown peers are never allowed to start pairing during normal use. */
+        if (mode == ENROLLMENT_ON_STARTUP || peer_is_bonded(&desc.peer_id_addr)) {
+            /* Request pairing for a fresh device, or restore security for the
+             * stored owner. A central only needs to connect on first use. */
+            rc = ble_gap_security_initiate(event->connect.conn_handle);
+            if (rc == 0 || (mode == ENROLLMENT_ON_STARTUP && rc == BLE_HS_EALREADY)) return 0;
+        }
+
         (void)ble_gap_terminate(event->connect.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
         return 0;
+    }
 
     case BLE_GAP_EVENT_ENC_CHANGE:
         if (event->enc_change.status != 0) {
@@ -376,6 +379,17 @@ static void on_sync(void)
 {
     if (ble_hs_util_ensure_addr(0) != 0) return;
     if (ble_hs_id_infer_auto(0, &own_addr_type) != 0) return;
+    if (!startup_enrollment_checked) {
+        startup_enrollment_checked = true;
+        ble_addr_t peers[CITS_BLE_MAX_BONDS];
+        int num_peers = 0;
+        /* A host resync must not reopen the window. A store error must not be
+         * treated as an empty store. */
+        if (enrollment_mode == ENROLLMENT_CLOSED &&
+            ble_store_util_bonded_peers(peers, &num_peers, CITS_BLE_MAX_BONDS) == 0 && num_peers == 0) {
+            arm_enrollment(ENROLLMENT_ON_STARTUP);
+        }
+    }
     advertise();
 }
 
@@ -538,7 +552,7 @@ esp_err_t cits_ble_init(cits_ble_rx_callback_t callback)
     ble_hs_cfg.store_status_cb = ble_store_util_status_rr;
     ble_hs_cfg.sm_io_cap = BLE_HS_IO_NO_INPUT_OUTPUT;
     ble_hs_cfg.sm_bonding = 1;
-    ble_hs_cfg.sm_mitm = 0; /* USB-controlled enrollment provides physical authorization. */
+    ble_hs_cfg.sm_mitm = 0; /* Headless boards use LE Secure Connections Just Works. */
     ble_hs_cfg.sm_sc = 1;
     ble_hs_cfg.sm_our_key_dist |= BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
     ble_hs_cfg.sm_their_key_dist |= BLE_SM_PAIR_KEY_DIST_ENC | BLE_SM_PAIR_KEY_DIST_ID;
@@ -576,8 +590,7 @@ static void enroll_on_host(struct ble_npl_event *event)
     link_secured = false;
     notify_enabled = false;
     enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
-    enrollment_deadline_us = esp_timer_get_time() + CITS_BLE_ENROLLMENT_WINDOW_US;
-    enrollment_armed = true;
+    arm_enrollment(ENROLLMENT_OVER_USB);
     cits_rs_enroll_done(ESP_OK);
 }
 

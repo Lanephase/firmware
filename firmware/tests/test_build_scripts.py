@@ -97,6 +97,29 @@ class BuildScripts(unittest.TestCase):
         self.assertIn('SDKCONFIG_DEFAULTS=sdkconfig.defaults;boards/waveshare-c5-zero.defaults', args)
         self.assertTrue((self.root / 'dist/cits-to-go-firmware-rs-waveshare-c5-zero.bin').exists())
 
+    def test_shared_build_root_isolates_board_and_variant_configurations(self):
+        del self.env['CITS_BUILD_DIR']
+        self.env['CITS_BUILD_ROOT'] = str(self.root / 'build-nix')
+        (self.root / 'variants' / 'lab.defaults').touch()
+        profiles = [
+            ('xiao-esp32c5', '', 'xiao-esp32c5'),
+            ('waveshare-c5-touch-lcd-169', '', 'waveshare-c5-touch-lcd-169'),
+            ('waveshare-c5-touch-lcd-169', 'lab', 'waveshare-c5-touch-lcd-169+lab'),
+        ]
+        for board, variant, _ in profiles:
+            self.env.update(CITS_BOARD=board, CITS_VARIANT=variant)
+            result = self.run_script('flash.sh', '/dev/ttyACM0')
+            self.assertEqual(result.returncode, 0, result.stderr)
+        calls = [args for name, args in self.calls() if name == 'idf.py']
+        for args, (board, variant, directory) in zip(calls, profiles, strict=True):
+            build = self.root / 'build-nix' / directory
+            self.assertEqual(args[args.index('-B') + 1], str(build))
+            self.assertIn(f'SDKCONFIG={build}/sdkconfig', args)
+            defaults = f'SDKCONFIG_DEFAULTS=sdkconfig.defaults;boards/{board}.defaults'
+            if variant:
+                defaults += f';variants/{variant}.defaults'
+            self.assertIn(defaults, args)
+
     def test_unknown_board_fails_without_invoking_tools(self):
         for board in ('nope', '../x', 'UPPER'):
             self.env['CITS_BOARD'] = board

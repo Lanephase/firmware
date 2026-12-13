@@ -18,9 +18,9 @@ executor integration is described in its [official documentation](https://docs.e
 
 ## Build
 
-The source repository pins an ESP-IDF **6.1-dev container by digest** in
-`../scripts/build-release.sh`. This firmware's Dockerfile uses that exact image.
-The private HMAC structures cannot safely follow a floating IDF version.
+The Dockerfile and Nix flake pin [ESP-IDF v6.1.1](https://github.com/espressif/esp-idf/releases/tag/v6.1.1).
+When upgrading ESP-IDF, verify the private HMAC adapter and build the firmware
+matrix against the new release before updating the pins.
 
 From this folder:
 
@@ -85,10 +85,10 @@ port and make sure your account can access it (usually the `dialout` or `uucp`
 group on Linux). If automatic reset fails, enter the board's ROM download mode
 using BOOT/RESET and retry. Close serial monitors before flashing.
 
-The flake pins nixpkgs and rust-overlay to immutable commits, Rust to 1.88.0,
-ESP-IDF to `f21b4c238152dc9e3a24fbad9afe33a3d15f6cfd` including submodules,
-and the Espressif GCC archive by SHA-256. First invocation generates
-`flake.lock`; commit it when adding these files to a Git repository. In a Git
+The flake pins nixpkgs and rust-overlay to immutable commits and Rust to 1.88.0.
+It verifies Espressif's v6.1.1 release archive, which includes the SDK submodules,
+and the Espressif GCC archive by SHA-256. The resolved flake inputs are tracked
+in `flake.lock`. In a Git
 checkout, stage the new flake and `nix/` files before invoking Nix so that they
 are included in its source snapshot.
 
@@ -106,14 +106,16 @@ This flake supplies a development shell and build/flash **apps**, not a pure
 the development environment. `nix build .#toolchain` only builds the patched
 Espressif compiler package. Do not run the commands with `sudo`.
 
-Nix uses `build-nix/` for IDF and embedded Rust artifacts, and `target/nix-host/`
+Nix uses `build-nix/<board>/` for IDF and embedded Rust artifacts, and `target/nix-host/`
 for host tests. Existing Docker/local `build/` files do not conflict, and an IDF
 clean does not remove the host-test cache. Both flows share the project's
 `sdkconfig` and write final images to `dist/`. Configure the Nix build with:
 
 ```sh
 nix develop
-idf.py -B build-nix -D IDF_TARGET=esp32c5 menuconfig
+idf.py -B build-nix/xiao-esp32c5 -D IDF_TARGET=esp32c5 \
+  -D "SDKCONFIG=$PWD/build-nix/xiao-esp32c5/sdkconfig" \
+  -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;boards/xiao-esp32c5.defaults' menuconfig
 cits-build
 ```
 
@@ -151,24 +153,50 @@ esptool --chip esp32c5 --port /dev/ttyACM0 --baud 921600 \
   write-flash 0x0 dist/cits-to-go-firmware-rs.bin
 ```
 
-`idf.py flash` writes the separate bootloader/partition/application segments and
-preserves NVS owner bonds. Writing the **merged image at 0x0** also writes the
-padding over the NVS area, so use USB enrollment again afterward. The custom
-2 MiB application partition retains the original NVS and PHY offsets. Fatal NVS
-initialization errors retain the original erase-and-reinitialize recovery behavior.
+`idf.py flash` writes the separate bootloader, partition table, OTA data and first
+application slot while preserving NVS owner bonds. When migrating from the
+single-app layout, use this full segmented flash because the first app now
+starts at `0x20000`. Writing the **merged image at 0x0** writes padding over
+NVS and clears existing bonds. Fatal NVS initialization errors retain the
+erase-and-reinitialize recovery behavior.
+
+The flash layout has two 1,984 KiB application slots, `ota_0` and `ota_1`, plus
+8 KiB of OTA boot metadata. It fits boards with 4 MiB of flash and preserves
+the original 24 KiB NVS and PHY offsets. With empty OTA metadata, the
+bootloader selects `ota_0`. OTA transfer requires a separate update client.
+
+### First Bluetooth pairing
+
+When a board starts with an empty bond store, it accepts its first BLE connection
+for pairing during a 30-second window. Start pairing from a BLE client during
+this window. The board requests security when the client connects. This works
+on boards without a display and uses LE Secure Connections Just Works, so only
+power up an unpaired board where you control which nearby device connects first.
+If the window expires or the first attempt fails, restart the unpaired board
+to try again. The current Android app still supports its USB-assisted enrollment
+flow. Use that flow to replace or recover an existing owner bond.
+
+NimBLE stores the bond in the shared 24 KiB `nvs` partition at `0x9000`. The
+firmware retains one owner and reserves a second bond slot for replacement.
+Startup enrollment uses the existing bond store and writes no separate provisioning
+record. When increasing the bond limit or adding persisted settings, check NVS
+usage (`nvs_get_stats`) with the store populated on the target board.
 
 ## Boards and variants
 
 `images.json` lists the boards and firmwares a release contains. A board is a
 `boards/<id>.defaults` sdkconfig fragment (flash size, LED, antenna switch) on
-top of `sdkconfig.defaults`. Select one for local builds with `CITS_BOARD`
-(default `xiao-esp32c5`); each board gets its own `build-<board>` directory and
-sdkconfig:
+top of `sdkconfig.defaults`. Select a board for both building and flashing with
+`CITS_BOARD` (default `xiao-esp32c5`). Each board and variant has a separate
+build directory and sdkconfig. Use a distinct path for each profile when
+overriding `CITS_BUILD_DIR`. The current boards share the 4 MiB-compatible
+OTA layout and preserve the same 24 KiB NVS region.
 
 | `CITS_BOARD` | Board | Differences | Status |
 |---|---|---|---|
 | `xiao-esp32c5` | Seeed XIAO ESP32-C5 | none | tested |
 | `waveshare-c5-zero` | Waveshare ESP32-C5-Zero | 4 MB flash, external antenna on GPIO26, no LED | tested by the PR #37 author |
+| `waveshare-c5-touch-lcd-169` | Waveshare ESP32-C5-Touch-LCD-1.69 | 16 MiB flash, 240 × 280 ST7789V2 display, display and touch drivers pending | experimental |
 | `joyit-sbc-esp32c5` | joy-it SBC-ESP32-C5 | 4 MB flash, no LED (WS2812) | untested |
 | `otm-i5r-r1` | OpenTrafficMap receiver node | no LED (WS2812-type chain) | untested |
 
@@ -176,6 +204,12 @@ sdkconfig:
 CITS_BOARD=waveshare-c5-zero scripts/build.sh
 CITS_BOARD=waveshare-c5-zero scripts/flash.sh /dev/ttyACM0
 ```
+
+To add a board, create its sdkconfig fragment, add the same ID to
+`images.json`, and list it under the firmware variants it can run. Check the
+generated firmware and flash arguments against the board's hardware. The
+[Waveshare ESP32-C5-Touch-LCD-1.69 documentation](https://docs.waveshare.com/ESP32-C5-Touch-LCD-1.69)
+provides the hardware specifications and pinout for the display driver.
 
 A special-feature firmware is an sdkconfig fragment in `variants/<name>.defaults`
 plus a `firmwares` entry in `images.json`; build it locally with
@@ -193,7 +227,7 @@ every image and writes `firmware-manifest.json` (used by the release script).
 | USB Serial/JTAG stream | IDF interrupt-backed RX, dedicated bounded output worker |
 | BLE UART service | Same service/RX/TX UUIDs and `CITS-to-go` name |
 | BLE MTU / fast interval | MTU 517, 7.5–15 ms requested interval, Android controls PHY request |
-| USB-authorized enrollment | Same types 4/5, one-shot 30-second window, USB-only response |
+| BLE owner enrollment | One-shot 30-second window on an unpaired boot or on USB request; USB types 4/5 and response unchanged |
 | Persistent owner bond | NimBLE Secure Connections, encrypted RX, encrypted/bonded notifications |
 | Replacement owner / stale-key recovery | Existing owner replaced after successful pairing; explicit enrollment needed |
 | Raw TX over either transport | Same type 2 request, fixed pool, 12 Mbit/s / 11a / BW20 radio adapter |

@@ -1,6 +1,5 @@
-# Matches scripts/build-release.sh in the supplied repository. Do not float this:
-# the 802.11p HMAC adapter depends on private ESP-IDF structures and symbols.
-FROM espressif/idf:v6.1-dev@sha256:d63012d35027ba995ffe3f1182407670cf84bd9e95b3242d3ac5e5d6d53b8ff9
+# Pin the tested stable ESP-IDF image for the private 802.11p HMAC adapter.
+FROM espressif/idf:v6.1.1@sha256:2b4f966c37eaedc19542b0637a5f850b2eff9478d8e858192aa0073d92c2dc91
 ENV CARGO_HOME=/opt/rust/cargo RUSTUP_HOME=/opt/rust/rustup
 ENV PATH=/opt/rust/cargo/bin:${PATH}
 RUN curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs -o /tmp/rustup.sh \

@@ -18,7 +18,7 @@ if [[ ! -f "$IDF_PYTHON_ENV_PATH/.ready" ]]; then
   touch "$IDF_PYTHON_ENV_PATH/.ready" || return 1
 fi
 export PATH="$IDF_PYTHON_ENV_PATH/bin:$IDF_PATH/tools:$PATH"
-export CITS_BUILD_DIR=build-nix
+export CITS_BUILD_ROOT=build-nix
 # Host tests must survive IDF fullclean and must not populate its build tree.
 export CARGO_TARGET_DIR="$PWD/target/nix-host"
 # IDF has no managed components here. Avoid network resolution of optional
@@ -27,4 +27,4 @@ export IDF_COMPONENT_MANAGER=0
 export IDF_PYTHON_CHECK_CONSTRAINTS=no
 export IDF_SKIP_CHECK_SUBMODULES=1
 export IDF_CCACHE_ENABLE=0
-export ESP_IDF_VERSION=6.1.0
+export ESP_IDF_VERSION=6.1.1

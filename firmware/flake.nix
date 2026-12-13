@@ -8,13 +8,9 @@
       url = "github:oxalica/rust-overlay/6a84c41e705533dcc5569ac0731f18406b4cdf86";
       inputs.nixpkgs.follows = "nixpkgs";
     };
-    esp-idf = {
-      url = "git+https://github.com/espressif/esp-idf.git?rev=f21b4c238152dc9e3a24fbad9afe33a3d15f6cfd&submodules=1&shallow=1";
-      flake = false;
-    };
   };
 
-  outputs = { self, nixpkgs, rust-overlay, esp-idf }:
+  outputs = { self, nixpkgs, rust-overlay }:
     let
       systems = [ "x86_64-linux" "aarch64-linux" ];
       forAllSystems = nixpkgs.lib.genAttrs systems;
@@ -29,12 +25,16 @@
             targets = [ "riscv32imac-unknown-none-elf" ];
           };
           gcc = import ./nix/toolchain.nix { inherit pkgs; };
-          sdk = pkgs.runCommand "esp-idf-f21b4c238152" { } ''
-            mkdir -p "$out"
-            cp -rs ${esp-idf}/. "$out/"
-            # Source inputs omit .git; IDF's version fallback is version.txt.
-            rm -f "$out/version.txt"
-            echo 'v6.1-dev-f21b4c238152' > "$out/version.txt"
+          idfArchive = pkgs.fetchurl {
+            url = "https://dl.espressif.com/github_assets/espressif/esp-idf/releases/download/v6.1.1/esp-idf-v6.1.1.zip";
+            sha256 = "07572e75dd4ea96aea493af1614f3314ea90c5e205259b485d2c809e8d45986d";
+          };
+          sdk = pkgs.runCommand "esp-idf-6.1.1" { nativeBuildInputs = [ pkgs.unzip ]; } ''
+            unzip -q ${idfArchive}
+            find esp-idf-v6.1.1 -name .git -prune -exec rm -rf {} +
+            mv esp-idf-v6.1.1 "$out"
+            # IDF uses version.txt when Git metadata is absent.
+            echo 'v6.1.1' > "$out/version.txt"
           '';
           python = pkgs.python312;
           requirements = ./nix/requirements.lock;

@@ -37,6 +37,20 @@ class ImageMatrix(unittest.TestCase):
         with self.assertRaises(SystemExit):
             build_images.plan(bad, '1.0.0')
 
+    def test_duplicate_board_in_catalog_is_rejected(self):
+        bad = {'boards': [{'id': 'board'}, {'id': 'board'}], 'firmwares': []}
+        with self.assertRaisesRegex(SystemExit, 'Duplicate board IDs'):
+            build_images.plan(bad, '1.0.0')
+
+    def test_waveshare_touch_has_a_separate_experimental_image(self):
+        job = next(job for job in build_images.plan(CATALOG, '1.0.0')
+                   if job['board']['id'] == 'waveshare-c5-touch-lcd-169')
+        self.assertTrue(job['board']['experimental'])
+        self.assertEqual(job['file'], 'CITS-to-go-firmware-waveshare-c5-touch-lcd-169-v1.0.0.bin')
+        settings = build_images.expected_settings(build_images.fragments(job))
+        self.assertIn('CONFIG_ESPTOOLPY_FLASHSIZE="16MB"', settings)
+        self.assertIn('# CONFIG_CITS_LED_ENABLED is not set', settings)
+
     def test_ignored_board_settings_are_detected(self):
         with tempfile.TemporaryDirectory() as temp:
             sdkconfig = Path(temp) / 'sdkconfig'

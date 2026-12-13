@@ -1,25 +1,5 @@
 {
   "nodes": {
-    "esp-idf": {
-      "flake": false,
-      "locked": {
-        "lastModified": 1761289294,
-        "narHash": "sha256-3T4tqGWdnikYmyxGDnRhW29mI9faoNciodlHCoBqdVA=",
-        "ref": "refs/heads/master",
-        "rev": "f21b4c238152dc9e3a24fbad9afe33a3d15f6cfd",
-        "shallow": true,
-        "submodules": true,
-        "type": "git",
-        "url": "https://github.com/espressif/esp-idf.git"
-      },
-      "original": {
-        "rev": "f21b4c238152dc9e3a24fbad9afe33a3d15f6cfd",
-        "shallow": true,
-        "submodules": true,
-        "type": "git",
-        "url": "https://github.com/espressif/esp-idf.git"
-      }
-    },
     "nixpkgs": {
       "locked": {
         "lastModified": 1788187754,
@@ -38,7 +18,6 @@
     },
     "root": {
       "inputs": {
-        "esp-idf": "esp-idf",
         "nixpkgs": "nixpkgs",
         "rust-overlay": "rust-overlay"
       }

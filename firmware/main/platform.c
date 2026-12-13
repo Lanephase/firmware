@@ -23,8 +23,8 @@
 #if !CONFIG_IDF_TARGET_ESP32C5
 #error "This radio adapter requires ESP32-C5"
 #endif
-#if ESP_IDF_VERSION_MAJOR != 6 || ESP_IDF_VERSION_MINOR != 1
-#error "Use the repository's pinned ESP-IDF 6.1-dev image; private radio ABI is version-specific"
+#if ESP_IDF_VERSION != ESP_IDF_VERSION_VAL(6, 1, 1)
+#error "Use ESP-IDF 6.1.1; the private radio ABI must be verified before an SDK upgrade"
 #endif
 
 #ifndef CONFIG_CITS_LED_ACTIVE_LOW

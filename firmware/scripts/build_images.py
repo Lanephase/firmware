@@ -30,6 +30,8 @@ def image_file_name(firmware, board, version):
 def plan(catalog, version):
     """Expands the catalog into build jobs and checks it refers only to known boards."""
     boards = {b["id"]: b for b in catalog["boards"]}
+    if len(boards) != len(catalog["boards"]):
+        raise SystemExit("Duplicate board IDs in images.json")
     jobs = []
     for firmware in catalog["firmwares"]:
         for board_id in firmware["boards"]:

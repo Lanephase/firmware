@@ -13,6 +13,12 @@
       "experimental": false
     },
     {
+      "id": "waveshare-c5-touch-lcd-169",
+      "name": "Waveshare ESP32-C5-Touch-LCD-1.69",
+      "note": "Experimental receiver build. Display and touch support are pending.",
+      "experimental": true
+    },
+    {
       "id": "joyit-sbc-esp32c5",
       "name": "joy-it SBC-ESP32-C5",
       "note": "Connect the USB-C port labelled USB, not the one labelled UART.",
@@ -30,7 +36,7 @@
       "id": "cits-to-go",
       "name": "CITS-to-go",
       "description": "Standard receiver firmware for the CITS-to-go app.",
-      "boards": ["xiao-esp32c5", "waveshare-c5-zero", "joyit-sbc-esp32c5", "otm-i5r-r1"],
+      "boards": ["xiao-esp32c5", "waveshare-c5-zero", "waveshare-c5-touch-lcd-169", "joyit-sbc-esp32c5", "otm-i5r-r1"],
       "sdkconfig": null
     }
   ]
