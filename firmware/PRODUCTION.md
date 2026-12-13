@@ -27,8 +27,11 @@ unit needs an authorized migration and re-enrollment before using that layout.
 - Verify deliberate first enrollment, failed and successful owner replacement,
   reboot persistence, NVS read/write failure, WLAN and BLE load together,
   minimum heap and stack margin, and an extended capture on each released board.
-  The 1.69-inch board still needs display and touch integration and an iPhone
-  end-to-end test.
+  On the Waveshare 1.69-inch board, qualify the panel orientation and
+  colors, touch hit targets and wake behavior, and QR readability on the
+  actual display. Verify iPhone enrollment end to end. Production enrollment
+  still requires USB authorization; the touch interface cannot replace the
+  owner.
 
 For development recovery use the segmented release manifest. It preserves
 the existing NVS and is intended for unprovisioned boards. Production units

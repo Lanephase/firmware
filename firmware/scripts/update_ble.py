@@ -42,7 +42,6 @@ class Responses:
 async def update(client, data):
     responses = Responses()
     await client.start_notify(NOTIFY, responses.receive)
-    write_size = min(244, max(20, client.mtu_size - 3))
     request_id = secrets.randbits(24)
 
     async def exchange(operation, value=0, payload=b""):
@@ -52,6 +51,12 @@ async def update(client, data):
         responses.result = asyncio.get_running_loop().create_future()
         frame = encode_record(REQUEST.pack(b"CTG1", 1, 7, REQUEST.size,
                                           request_id, operation, value) + payload)
+        # A leading delimiter lets ABORT recover after an interrupted record.
+        if operation == 4:
+            frame = b"\x00" + frame
+        # The negotiated MTU may grow after the first write. Both Bleak and
+        # the receiver cap an acknowledged attribute write at 512 bytes.
+        write_size = min(512, max(20, client.mtu_size - 3))
         async with asyncio.timeout(20):
             for offset in range(0, len(frame), write_size):
                 await client.write_gatt_char(WRITE, frame[offset:offset + write_size], response=True)
@@ -64,12 +69,13 @@ async def update(client, data):
         for offset in range(0, len(data), 1024):
             await exchange(2, offset, data[offset:offset + 1024])
         await exchange(3)
-    except (OSError, asyncio.CancelledError):
+    except (Exception, asyncio.CancelledError):
         # A lost connection aborts on the device. When still connected, release
         # the slot immediately rather than waiting for the inactivity timeout.
         if client.is_connected:
             try:
-                await exchange(4)
+                async with asyncio.timeout(2):
+                    await exchange(4)
             except Exception:
                 pass
         raise

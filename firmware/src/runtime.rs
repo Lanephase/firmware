@@ -24,7 +24,7 @@ unsafe extern "C" {
     fn cits_platform_input_consumed();
     fn cits_platform_emit(data: *const u8, len: usize, control: bool, usb_only: bool) -> u32;
     fn cits_platform_stats(out: *mut PlatformStats);
-    fn cits_platform_tx(data: *const u8, len: usize, system_sequence: bool);
+    fn cits_platform_tx(data: *const u8, len: usize, system_sequence: bool, usb: bool, epoch: u32);
     fn cits_platform_enroll();
     fn cits_platform_update(
         usb: bool,
@@ -34,8 +34,9 @@ unsafe extern "C" {
         data: *const u8,
         length: usize,
     ) -> i32;
-    fn cits_platform_update_reply(data: *const u8, len: usize, epoch: u32) -> bool;
+    fn cits_platform_ble_reply(data: *const u8, len: usize, epoch: u32) -> bool;
     fn cits_platform_update_expire();
+    fn cits_platform_ui_packets(pps: u32);
     fn cits_platform_led();
     fn cits_platform_enter() -> u32;
     fn cits_platform_exit(state: u32);
@@ -102,7 +103,35 @@ impl Packet {
         }
     }
 }
+#[derive(Clone, Copy)]
+enum Origin {
+    Usb,
+    Ble(u32),
+}
+
+impl Origin {
+    fn reply(self, bytes: &[u8]) {
+        match self {
+            Self::Usb => {
+                emit(bytes, true, true);
+            }
+            Self::Ble(epoch) => {
+                if !unsafe { cits_platform_ble_reply(bytes.as_ptr(), bytes.len(), epoch) } {
+                    CITS_BLE_OUTPUT_DROPS.fetch_add(1, Ordering::Relaxed);
+                    CITS_OUTPUT_DROPS.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+        }
+    }
+
+    fn reject(self, out: &mut [u8], id: u32, status: i32, len: u16) {
+        let n = wire::encode_result(out, id, status, len, &[]).expect("bounded TX error");
+        self.reply(&out[..n]);
+    }
+}
+
 struct Tx {
+    origin: Origin,
     id: u32,
     flags: u16,
     len: usize,
@@ -111,6 +140,7 @@ struct Tx {
 impl Tx {
     const fn new() -> Self {
         Self {
+            origin: Origin::Usb,
             id: 0,
             flags: 0,
             len: 0,
@@ -199,11 +229,6 @@ fn emit_capture(bytes: &[u8]) {
         CITS_BLE_CAPTURE_DROPS.fetch_add(1, Ordering::Relaxed);
     }
 }
-fn result(out: &mut [u8], id: u32, status: i32, len: u16, packet: &[u8]) {
-    let n = wire::encode_result(out, id, status, len, packet).expect("bounded TX result");
-    let _ = emit(&out[..n], true, false);
-}
-
 /// Called only by the Wi-Fi task, with a valid FCS-free slice for this call.
 #[no_mangle]
 unsafe extern "C" fn cits_rs_capture(
@@ -340,6 +365,11 @@ async fn input(usb: bool) {
             epoch = chunk.epoch;
             link_epoch = chunk.link_epoch;
         }
+        let origin = if usb {
+            Origin::Usb
+        } else {
+            Origin::Ble(link_epoch)
+        };
         for &byte in &chunk.bytes[..chunk.len] {
             let Some(decoded) = decoder.push(byte) else {
                 continue;
@@ -347,18 +377,19 @@ async fn input(usb: bool) {
             match wire::parse_record(decoded, usb) {
                 Request::Transmit { id, flags, packet } => {
                     if let Some(mut tx) = TX_POOL.try_acquire() {
+                        tx.origin = origin;
                         tx.id = id;
                         tx.flags = flags;
                         tx.len = packet.len();
                         tx.bytes[..packet.len()].copy_from_slice(packet);
                         if TRANSMITS.try_send(tx).is_err() {
-                            result(&mut out, id, wire::NO_MEM, packet.len() as u16, &[]);
+                            origin.reject(&mut out, id, wire::NO_MEM, packet.len() as u16);
                         }
                     } else {
-                        result(&mut out, id, wire::NO_MEM, packet.len() as u16, &[]);
+                        origin.reject(&mut out, id, wire::NO_MEM, packet.len() as u16);
                     }
                 }
-                Request::Reject { id, len, status } => result(&mut out, id, status, len, &[]),
+                Request::Reject { id, len, status } => origin.reject(&mut out, id, status, len),
                 Request::Enroll => {
                     unsafe { cits_platform_enroll() };
                     let status = ENROLL_DONE.wait().await;
@@ -384,11 +415,7 @@ async fn input(usb: bool) {
                         )
                     };
                     let n = wire::encode_update_result(&mut out, id, status).unwrap();
-                    if usb {
-                        let _ = emit(&out[..n], true, true);
-                    } else {
-                        unsafe { cits_platform_update_reply(out.as_ptr(), n, link_epoch) };
-                    }
+                    origin.reply(&out[..n]);
                 }
                 Request::Ignore => {}
             }
@@ -477,6 +504,7 @@ async fn statistics() {
             ble_tx_phy: platform.ble_tx_phy.min(u8::MAX as u32) as u8,
             ble_rx_phy: platform.ble_rx_phy.min(u8::MAX as u32) as u8,
         };
+        unsafe { cits_platform_ui_packets(stats.capture_pps) };
         previous = platform;
         previous_wifi = wifi;
         previous_capture = capture;
@@ -493,9 +521,30 @@ async fn transmit() {
         let tx = TRANSMITS.receive().await;
         // The dedicated IDF radio worker may block on the Wi-Fi mutex. It holds
         // this pointer only until it signals completion. This task is never canceled.
-        unsafe { cits_platform_tx(tx.bytes.as_ptr(), tx.len, tx.flags & 1 != 0) };
+        let (usb, epoch) = match tx.origin {
+            Origin::Usb => (true, 0),
+            Origin::Ble(epoch) => (false, epoch),
+        };
+        unsafe {
+            cits_platform_tx(
+                tx.bytes.as_ptr(),
+                tx.len,
+                tx.flags & wire::TX_SYSTEM_SEQUENCE != 0,
+                usb,
+                epoch,
+            )
+        };
         let status = TX_DONE.wait().await;
-        result(&mut out, tx.id, status, tx.len as u16, &tx.bytes[..tx.len]);
+        let n = wire::encode_tx_result(
+            &mut out,
+            tx.id,
+            status,
+            tx.len as u16,
+            &tx.bytes[..tx.len],
+            tx.flags,
+        )
+        .expect("bounded TX result");
+        tx.origin.reply(&out[..n]);
         if status == wire::OK {
             unsafe { cits_platform_led() }
         };
@@ -552,5 +601,36 @@ mod tests {
             32768
         };
         assert!(super::cits_rs_task_storage_bytes() <= capacity);
+    }
+}
+
+#[cfg(test)]
+mod routing_tests {
+    use super::*;
+    static USB_CALLS: AtomicU32 = AtomicU32::new(0);
+    static BLE_CALLS: AtomicU32 = AtomicU32::new(0);
+
+    #[export_name = "cits_platform_emit"]
+    extern "C" fn mock_emit(_: *const u8, _: usize, control: bool, usb_only: bool) -> u32 {
+        USB_CALLS.fetch_add(if control && usb_only { 1 } else { 100 }, Ordering::Relaxed);
+        0
+    }
+
+    #[export_name = "cits_platform_ble_reply"]
+    extern "C" fn mock_reply(_: *const u8, _: usize, epoch: u32) -> bool {
+        BLE_CALLS.fetch_add(1, Ordering::Relaxed);
+        epoch == 42
+    }
+
+    #[test]
+    fn replies_never_fall_back_to_another_transport() {
+        let mut out = [0; MAX_ENCODED];
+        Origin::Usb.reject(&mut out, 1, wire::INVALID_SIZE, 0);
+        Origin::Ble(42).reject(&mut out, 1, wire::NO_MEM, 3);
+        Origin::Ble(41).reply(&out[..26]);
+        assert_eq!(USB_CALLS.load(Ordering::Relaxed), 1);
+        assert_eq!(BLE_CALLS.load(Ordering::Relaxed), 2);
+        assert_eq!(CITS_BLE_OUTPUT_DROPS.load(Ordering::Relaxed), 1);
+        assert_eq!(CITS_OUTPUT_DROPS.load(Ordering::Relaxed), 1);
     }
 }

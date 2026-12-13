@@ -3,8 +3,16 @@
 //! Encoding streams header/payload/CRC directly into COBS output. There is no
 //! second full-size decoded TX buffer. RX decodes COBS in-place.
 pub use crate::config::MAX_PACKET;
-pub const MAX_DECODED: usize = 32 + MAX_PACKET + 4;
+// OTA writes must fit even on profiles with smaller capture buffers.
+const MAX_UPDATE_DATA: usize = 1024;
+pub const MAX_DECODED: usize = if 32 + MAX_PACKET < 20 + MAX_UPDATE_DATA {
+    20 + MAX_UPDATE_DATA + 4
+} else {
+    32 + MAX_PACKET + 4
+};
 pub const MAX_ENCODED: usize = MAX_DECODED + MAX_DECODED / 254 + 2;
+pub const TX_SYSTEM_SEQUENCE: u16 = 1;
+pub const TX_COMPACT_RESULT: u16 = 2;
 pub const OK: i32 = 0;
 pub const NO_MEM: i32 = 0x101;
 pub const INVALID_SIZE: i32 = 0x104;
@@ -93,7 +101,7 @@ pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
         }
         let data = &decoded[20..n - 4];
         let operation = decoded[12];
-        if (operation == 2 && !data.is_empty() && data.len() <= 1024)
+        if (operation == 2 && !data.is_empty() && data.len() <= MAX_UPDATE_DATA)
             || (matches!(operation, 1 | 3 | 4) && data.is_empty())
         {
             return Request::Update {
@@ -361,6 +369,18 @@ pub fn encode_result(
     len: u16,
     packet: &[u8],
 ) -> Result<usize, BufferTooSmall> {
+    encode_tx_result(out, id, status, len, packet, 0)
+}
+
+/// Bit 1 changes only the reply body. The length always describes the request.
+pub fn encode_tx_result(
+    out: &mut [u8],
+    id: u32,
+    status: i32,
+    len: u16,
+    packet: &[u8],
+    flags: u16,
+) -> Result<usize, BufferTooSmall> {
     let mut e = Encoder::new(out)?;
     e.bytes(&header(3, 20))?;
     e.bytes(&id.to_le_bytes())?;
@@ -371,7 +391,9 @@ pub fn encode_result(
         if packet.len() != len as usize || packet.len() > MAX_PACKET {
             return Err(BufferTooSmall);
         }
-        e.bytes(packet)?;
+        if flags & TX_COMPACT_RESULT == 0 {
+            e.bytes(packet)?;
+        }
     }
     e.finish()
 }

@@ -7,8 +7,6 @@ import struct
 import time
 import zlib
 
-import serial
-
 
 def cobs_decode(encoded: bytes) -> bytes:
     decoded = bytearray()
@@ -67,9 +65,9 @@ def first_pcap_packet(path: str) -> bytes:
         return packet
 
 
-def tx_request(request_id: int, packet: bytes) -> bytes:
+def tx_request(request_id: int, packet: bytes, *, compact: bool = False) -> bytes:
     frame = bytearray(16 + len(packet) + 4)
-    struct.pack_into("<4sBBHIHH", frame, 0, b"CTG1", 1, 2, 16, request_id, len(packet), 1)
+    struct.pack_into("<4sBBHIHH", frame, 0, b"CTG1", 1, 2, 16, request_id, len(packet), 3 if compact else 1)
     frame[16:-4] = packet
     struct.pack_into("<I", frame, len(frame) - 4, zlib.crc32(frame[:-4]))
     return cobs_encode(frame) + b"\x00"
@@ -86,13 +84,19 @@ def print_statistics(frame: bytes) -> None:
 
     values = struct.unpack_from("<21I8H2B", frame, 8)
     flags = values[20]
+    ble_payload = f"{values[7] / values[8]:.1f}" if values[8] else "-"
     stamp = datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
     print(
         f"{stamp} uptime={values[0]}ms sample={values[1]}ms "
         f"wifi={values[2]}pps capture={values[3]}pps "
         f"usb={values[4]}pps/{values[6]}Bps "
         f"ble={values[5]}pps/{values[7]}Bps/{values[8]}nps "
-        f"ble_q={values[23]}/{values[24]} notify_fail={values[15]} "
+        f"ble_avg={ble_payload}B/notify "
+        f"usb_q={values[21]}/{values[22]} ble_q={values[23]}/{values[24]} "
+        f"rx_no_buffer={values[9]} rx_oversize={values[10]} "
+        f"ble_input_drop={values[11]} usb_output_drop={values[12]} "
+        f"ble_output_drop={values[13]} usb_partial_drop={values[14]} "
+        f"notify_fail={values[15]} "
         f"flags=0x{flags:02x} mtu={values[25]} "
         f"interval={values[26] * 1.25:g}ms latency={values[27]} "
         f"timeout={values[28] * 10}ms phy={values[29]}/{values[30]}",
@@ -106,7 +110,10 @@ def main() -> None:
     parser.add_argument("--duration", type=float, default=0, help="seconds; 0 runs until interrupted")
     parser.add_argument("--tx-pcap", help="repeatedly transmit the first PCAP packet")
     parser.add_argument("--tx-rate", type=float, default=10, help="transmit requests per second")
+    parser.add_argument("--compact", action="store_true", help="request a TX result without a payload echo")
     args = parser.parse_args()
+
+    import serial
 
     deadline = time.monotonic() + args.duration if args.duration else None
     packet = first_pcap_packet(args.tx_pcap) if args.tx_pcap else None
@@ -117,7 +124,7 @@ def main() -> None:
     with serial.Serial(args.device, 115200, timeout=0.25) as port:
         while deadline is None or time.monotonic() < deadline:
             if packet is not None and time.monotonic() >= next_tx:
-                port.write(tx_request(request_id, packet))
+                port.write(tx_request(request_id, packet, compact=args.compact))
                 request_id = (request_id + 1) & 0xFFFFFFFF
                 next_tx += tx_interval
             for value in port.read(4096):

@@ -7,6 +7,7 @@
 #include "esp_ota_ops.h"
 #include "esp_secure_boot.h"
 #include "esp_timer.h"
+#include "ui/ui.h"
 
 /* Accessed only by the single Embassy executor. A write never targets the
  * running app. A successful selection holds the inactive slot until reboot. */
@@ -26,6 +27,7 @@ static void cancel_update(void)
 {
     if (update.active) (void)esp_ota_abort(update.handle);
     update.active = false;
+    cits_ui_update(CITS_OTA_INTERRUPTED, 0, 0);
 }
 
 static bool read_identity(const char version[32], uint16_t numbers[3], const char **board)
@@ -70,7 +72,7 @@ void cits_update_expire(void)
 {
     if (update.active &&
         (esp_timer_get_time() >= update.deadline ||
-         (!update.usb && !cits_ble_update_ready(update.epoch)))) cancel_update();
+         (!update.usb && !cits_ble_session_ready(update.epoch)))) cancel_update();
 }
 
 int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
@@ -79,7 +81,7 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
     if (!esp_secure_boot_enabled()) return ESP_ERR_NOT_SUPPORTED;
 
     cits_update_expire();
-    if (!usb && !cits_ble_update_ready(epoch)) return ESP_ERR_INVALID_STATE;
+    if (!usb && !cits_ble_session_ready(epoch)) return ESP_ERR_INVALID_STATE;
     if (update.staged) return ESP_ERR_INVALID_STATE;
 
     if (operation == 1) {
@@ -95,6 +97,7 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
         update.expected = value;
         update.received = 0;
         update.deadline = esp_timer_get_time() + 30000000LL;
+        cits_ui_update(CITS_OTA_RECEIVING, 0, value);
         return ESP_OK;
     }
     if (!update.active || update.usb != usb || update.epoch != epoch) return ESP_ERR_INVALID_STATE;
@@ -111,6 +114,7 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
             return err;
         }
         update.received += (uint32_t)length;
+        cits_ui_update(CITS_OTA_RECEIVING, update.received, update.expected);
         update.deadline = esp_timer_get_time() + 30000000LL;
         return ESP_OK;
     }
@@ -119,19 +123,33 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
     /* With Secure Boot enabled esp_ota_end validates the app signature.
      * Only a successful verification can change the next boot slot. */
     update.active = false;
+    cits_ui_update(CITS_OTA_VERIFYING, 0, 0);
     esp_err_t err = esp_ota_end(update.handle);
-    if (err != ESP_OK) return err;
+    if (err != ESP_OK) {
+        cits_ui_update(CITS_OTA_REJECTED, 0, 0);
+        return err;
+    }
 
     esp_app_desc_t running, candidate;
     err = esp_ota_get_partition_description(esp_ota_get_running_partition(), &running);
-    if (err != ESP_OK) return err;
-    err = esp_ota_get_partition_description(update.target, &candidate);
-    if (err != ESP_OK) return err;
-    if (strncmp(candidate.project_name, running.project_name, sizeof(running.project_name)) != 0 ||
-        candidate.secure_version < running.secure_version ||
-        !is_update_for_board(&running, &candidate)) return ESP_ERR_OTA_VALIDATE_FAILED;
-    if (!usb && !cits_ble_update_ready(epoch)) return ESP_ERR_INVALID_STATE;
+    if (err == ESP_OK) err = esp_ota_get_partition_description(update.target, &candidate);
+    if (err == ESP_OK &&
+        (strncmp(candidate.project_name, running.project_name, sizeof(running.project_name)) != 0 ||
+         candidate.secure_version < running.secure_version ||
+         !is_update_for_board(&running, &candidate))) err = ESP_ERR_OTA_VALIDATE_FAILED;
+    if (err != ESP_OK) {
+        cits_ui_update(CITS_OTA_REJECTED, 0, 0);
+        return err;
+    }
+    if (!usb && !cits_ble_session_ready(epoch)) {
+        cits_ui_update(CITS_OTA_INTERRUPTED, 0, 0);
+        return ESP_ERR_INVALID_STATE;
+    }
     err = esp_ota_set_boot_partition(update.target);
     update.staged = err == ESP_OK;
+#if CONFIG_CITS_UI
+    if (update.staged) cits_ui_track_ota(update.target->subtype);
+#endif
+    cits_ui_update(update.staged ? CITS_OTA_STAGED : CITS_OTA_REJECTED, 0, 0);
     return err;
 }

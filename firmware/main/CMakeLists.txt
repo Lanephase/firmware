@@ -4,9 +4,17 @@ endif()
 
 idf_component_register(
     SRCS "platform.c" "cits_ble.c" "tx_custom.c" "update.c"
-    PRIV_REQUIRES app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash
+    PRIV_REQUIRES app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_hw_support
     INCLUDE_DIRS "."
 )
+
+if(CONFIG_CITS_BOARD_WAVESHARE_TOUCH_169)
+    target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_touch_169.c)
+endif()
+if(CONFIG_CITS_UI)
+    target_sources(${COMPONENT_LIB} PRIVATE ui/model.c ui/ui.c)
+    target_add_binary_data(${COMPONENT_LIB} "ui/lanephase_mark.rgb565" BINARY)
+endif()
 
 find_program(CARGO cargo REQUIRED)
 get_filename_component(RUST_ROOT "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)

@@ -4,3 +4,5 @@
 /sdkconfig.old
 /dist/
 __pycache__/
+
+/managed_components/

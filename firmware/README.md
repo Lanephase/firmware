@@ -170,10 +170,10 @@ board selection, offline signing, and the update commands.
 
 ### First Bluetooth pairing
 
-Open the 30-second pairing window using USB enrollment in a controlled
-environment. The headless receiver uses LE Secure Connections Just Works.
-Development builds may explicitly enable `CONFIG_CITS_AUTO_PAIR_UNOWNED`
-for a one-shot window on an unowned startup.
+Development builds open a 30-second pairing window on an unowned startup.
+Use these builds in a controlled environment. The headless receiver uses LE
+Secure Connections Just Works. Production builds disable the automatic window
+and require explicit USB enrollment.
 
 NimBLE stores the bonds in the 24 KiB NVS partition. An independent owner
 record controls access and is committed before an old bond is removed.
@@ -195,7 +195,7 @@ OTA layout and preserve the same 24 KiB NVS region.
 |---|---|---|---|
 | `xiao-esp32c5` | Seeed XIAO ESP32-C5 | none | tested |
 | `waveshare-c5-zero` | Waveshare ESP32-C5-Zero | 4 MB flash, external antenna on GPIO26, no LED | tested by the PR #37 author |
-| `waveshare-c5-touch-lcd-169` | Waveshare ESP32-C5-Touch-LCD-1.69 | 16 MiB flash, 240 × 280 ST7789V2 display, display and touch drivers pending | experimental |
+| `waveshare-c5-touch-lcd-169` | Waveshare ESP32-C5-Touch-LCD-1.69 | 16 MiB flash, 240 × 280 ST7789V2 display with CST816 touch and Lanephase UI | hardware qualification pending |
 | `joyit-sbc-esp32c5` | joy-it SBC-ESP32-C5 | 4 MB flash, no LED (WS2812) | untested |
 | `otm-i5r-r1` | OpenTrafficMap receiver node | no LED (WS2812-type chain) | untested |
 
@@ -209,6 +209,31 @@ To add a board, create its sdkconfig fragment, add the same ID to
 generated firmware and flash arguments against the board's hardware. The
 [Waveshare ESP32-C5-Touch-LCD-1.69 documentation](https://docs.waveshare.com/ESP32-C5-Touch-LCD-1.69)
 provides the hardware specifications and pinout for the display driver.
+
+### Receiver display and touch
+
+The Waveshare board profile enables the Lanephase UI. It renders boot,
+enrollment, link status, C-ITS receive rate, device information and update
+status from firmware state. The pairing QR encodes `lanephase://`. The app
+needs a handler for that scheme to open its setup flow.
+
+Development builds open an enrollment window on an unowned startup. The
+Waveshare display shows the six-digit BLE passkey during that window. Touch
+can open another window on an unowned unit or close an active local window.
+Production retains explicit USB enrollment. Touch cannot change the owner.
+A staged, verified update can be applied with **Neu starten**. Ordinary status
+screens dim after 30 seconds; the first touch wakes the screen without
+activating a control.
+
+For another display board, implement the interface in
+`main/ui/display.h` and select the UI in its board configuration. The state
+reducer and LVGL layout do not reference the Waveshare pins or touch controller.
+The present layout uses a 240 × 280 reference canvas and scales to the display
+dimensions reported by the board. The status UI continues to operate if only
+touch is unavailable. A failed display initialization leaves USB, BLE and
+capture available. The reusable logo source and RGB565 sprite are in
+`main/ui/`.
+
 
 A special-feature firmware is an sdkconfig fragment in `variants/<name>.defaults`
 plus a `firmwares` entry in `images.json`; build it locally with
@@ -230,12 +255,28 @@ every image and writes `firmware-manifest.json` (used by the release script).
 | Persistent owner bond | NimBLE Secure Connections, encrypted RX, encrypted/bonded notifications |
 | Replacement owner / stale-key recovery | Existing owner replaced after successful pairing; explicit enrollment needed |
 | Raw TX over either transport | Same type 2 request, fixed pool, 12 Mbit/s / 11a / BW20 radio adapter |
-| Correlated TX results and echo | Same type 3; successful submission echoes the supplied frame |
+| Correlated TX results and echo | Type 3 to the requester only, full echo by default |
 | Configurable LED pulse | GPIO27, active low, 35 ms by default, one-shot hardware timer service |
 | Android CAM / SREM / arbitrary packet support | Payload bytes pass through unchanged; generation stays in Android |
 
-For exact field offsets see `../firmware/README.md`. Reserved bits and unknown
-TX flags retain the original handling: only flag bit 0 selects system sequencing.
+### TX request and reply contract (CTG1 v1, little endian)
+
+Type 2 has a 16-byte header. The request ID (u32 at offset 8), packet length
+(u16 at 12) and flags (u16 at 14) precede the packet. Bit 0 selects system
+sequencing. Set bit 1 (0x0002) per request to suppress the successful echo
+since firmware 0.7.0. Other bits are ignored. Clients requesting compact results
+must also accept full echoes from older receivers. The USB monitor supports
+this option with `--compact`.
+
+Type 3 retains its 20-byte header with ID (u32 at 8), status (i32 at 12),
+original length (u16 at 16) and two reserved zero bytes. Only successful
+legacy results include the packet. Compact and error results occupy 24 bytes
+with CRC, 26 with COBS and terminator, 27 with the BLE resync delimiter.
+Subscribe before writing over BLE. Unsubscribing invalidates the session,
+including incomplete input, pending replies and jobs still awaiting dispatch.
+Use distinct IDs for outstanding requests. A missing reply leaves submission
+unknown. Do not retry automatically, as IDs provide correlation only.
+
 Bad CRC and size errors return the original ESP-IDF error codes. Unknown types
 and malformed COBS records are ignored. Capture sequence wraps as a `u32`.
 Receive timestamps retain the original Wi-Fi timestamp semantics, including the

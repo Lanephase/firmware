@@ -1,0 +1,4 @@
+dependencies:
+  lvgl/lvgl: "9.4.0"
+  espressif/esp_lvgl_port: "2.9.3"
+  espressif/esp_lcd_touch_cst816s: "1.1.2"
