@@ -36,10 +36,7 @@ jobs:
         env:
           TITLE: ${{ github.event.pull_request.title }}
         run: printf '%s\n' "$TITLE" | sh scripts/hooks/check-commit-message.sh /dev/stdin
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: lefthook@2.2.2
-      - run: lefthook validate
+      - run: npm exec --yes --package=lefthook@2.2.2 -- lefthook validate
 
   dependency-policy:
     needs: classify
