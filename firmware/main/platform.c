@@ -2,6 +2,7 @@
  * This file owns driver/RTOS objects and translates C bitfield metadata. */
 #include "sdkconfig.h"
 #include "platform.h"
+#include "ble_ingress.h"
 #include "cits_ble.h"
 #include "tx_custom.h"
 #include "ui/ui.h"
@@ -58,7 +59,7 @@ static _Atomic uint32_t usb_bytes_total;
 static _Atomic uint32_t usb_capture_packets_total;
 typedef struct { size_t len; bool control; uint8_t bytes[ENCODED_MAX]; } usb_slot_t;
 static usb_slot_t usb_slots[USB_SLOTS];
-typedef struct { const uint8_t *bytes; size_t len; bool seq; } radio_job_t;
+typedef struct { const uint8_t *bytes; size_t len; bool seq; bool usb; uint32_t epoch; } radio_job_t;
 
 void phy_change_channel(int channel, int arg1, int arg2, int ht_mode);
 void phy_11p_set(int enable, int arg);
@@ -213,30 +214,24 @@ static void radio_worker(void *arg) {
     radio_job_t job;
     for (;;) {
         if (xQueueReceive(radio_queue, &job, portMAX_DELAY) == pdTRUE) {
+            // A queued request must still have a live return path at dispatch.
+            if (job.usb ? !usb_serial_jtag_is_connected() : !cits_ble_session_ready(job.epoch)) {
+                cits_rs_tx_done(ESP_ERR_INVALID_STATE);
+                continue;
+            }
             esp_err_t status = cits_wifi_80211_tx(WIFI_IF_STA, job.bytes,
                 (int)job.len, job.seq, &rate, WIFI_BAND_5G, WIFI_BW20);
             cits_rs_tx_done(status);
         }
     }
 }
-void cits_platform_tx(const uint8_t *bytes, size_t len, bool system_sequence) {
-    const radio_job_t job = { bytes, len, system_sequence };
+void cits_platform_tx(const uint8_t *bytes, size_t len, bool system_sequence, bool usb, uint32_t epoch) {
+    const radio_job_t job = { bytes, len, system_sequence, usb, epoch };
     if (xQueueSend(radio_queue, &job, 0) != pdTRUE) cits_rs_tx_done(ESP_ERR_NO_MEM);
 }
 
-/* NimBLE runs this on its host task. Backpressure on a BLE write must never
- * block that host. Drop through the next delimiter after a rejected chunk. */
 static bool ble_rx(const uint8_t *bytes, size_t len) {
-    if (ble_discard) {
-        const uint8_t *end = memchr(bytes, 0, len);
-        if (!end) return false;
-        size_t used = (size_t)(end - bytes) + 1;
-        bytes += used; len -= used; ble_discard = false;
-    }
-    if (!len || cits_rs_input(bytes, len, false, cits_ble_epoch())) return true;
-    ble_discard = true;
-    cits_rs_ble_gap();
-    return false;
+    return cits_ble_ingest(&ble_discard, bytes, len, cits_ble_epoch());
 }
 void cits_platform_ble_disconnected(void) {
     ble_discard = false;
@@ -254,9 +249,9 @@ int32_t cits_platform_update(bool usb, uint32_t epoch, uint8_t operation, uint32
     return cits_update_command(usb, epoch, operation, value, data, length);
 }
 
-bool cits_platform_update_reply(const uint8_t *data, size_t len, uint32_t epoch)
+bool cits_platform_ble_reply(const uint8_t *data, size_t len, uint32_t epoch)
 {
-    return cits_ble_write_update(data, len, epoch);
+    return cits_ble_write_reply(data, len, epoch);
 }
 
 void cits_platform_update_expire(void) { cits_update_expire(); }

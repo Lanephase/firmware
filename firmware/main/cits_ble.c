@@ -331,7 +331,6 @@ static int delete_other_bonds(const ble_addr_t *retained_peer)
 static int gatt_access(uint16_t connection_handle, uint16_t attr_handle,
                        struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
-    (void)connection_handle;
     (void)attr_handle;
     (void)arg;
 
@@ -351,7 +350,8 @@ static int gatt_access(uint16_t connection_handle, uint16_t attr_handle,
         return BLE_ATT_ERR_UNLIKELY;
     }
     if (!link_secured || connection_handle != conn_handle) return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
-    if (rx_callback != NULL && copied > 0 && !rx_callback(buffer, copied))
+    if (!notify_enabled || !rx_callback) return BLE_ATT_ERR_UNLIKELY;
+    if (!rx_callback(buffer, copied))
         return BLE_ATT_ERR_INSUFFICIENT_RES;
     return 0;
 }
@@ -378,6 +378,29 @@ static const struct ble_gatt_svc_def services[] = {
     },
     { 0 },
 };
+
+// Host task only. Invalidate commands even when a handle is reused.
+static void invalidate_session(void)
+{
+    notify_enabled = false;
+    atomic_fetch_add(&connection_epoch, 1);
+    cits_platform_ble_disconnected();
+    if (tx_task_handle != NULL) xTaskNotifyGive(tx_task_handle);
+}
+
+static void on_reset(int reason)
+{
+    (void)reason;
+    host_ready = false;
+    link_secured = false;
+    conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+    enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+    enrollment_passkey = 0;
+    enrollment_mode = ENROLLMENT_CLOSED;
+    invalidate_session();
+    clear_link_stats();
+    publish_pairing();
+}
 
 static int gap_event(struct ble_gap_event *event, void *arg)
 {
@@ -500,10 +523,8 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_DISCONNECT:
         link_secured = false;
-        notify_enabled = false;
         conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
-        atomic_fetch_add(&connection_epoch, 1);
-        cits_platform_ble_disconnected();
+        invalidate_session();
         if (enrollment_conn_handle != CITS_BLE_INVALID_CONN_HANDLE) {
             pairing_failed = true;
             enrollment_passkey = 0;
@@ -512,13 +533,15 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
         publish_pairing();
         clear_link_stats();
-        if (tx_task_handle != NULL) xTaskNotifyGive(tx_task_handle);
         advertise();
         return 0;
 
     case BLE_GAP_EVENT_SUBSCRIBE:
-        if (event->subscribe.attr_handle == tx_value_handle) {
-            notify_enabled = event->subscribe.cur_notify != 0;
+        if (event->subscribe.attr_handle == tx_value_handle &&
+            event->subscribe.conn_handle == conn_handle) {
+            const bool enabled = event->subscribe.cur_notify != 0;
+            if (enabled) notify_enabled = true;
+            else if (notify_enabled) invalidate_session();
         }
         return 0;
 
@@ -645,8 +668,9 @@ static void tx_task(void *param)
          * common case of small CAM/SPATEM packets. */
         while (notify_len < chunk_max && have_slot) {
             slot = &tx_slots[slot_index];
-            if (slot->conn_handle != notify_handle || slot->epoch != notify_epoch ||
-                !slot_matches_link(slot)) {
+            // Keep a newly dequeued session's first record for the next batch.
+            if (slot->conn_handle != notify_handle || slot->epoch != notify_epoch) break;
+            if (!slot_matches_link(slot)) {
                 release_tx_slot(slot_index);
                 have_slot = false;
                 break;
@@ -751,6 +775,7 @@ esp_err_t cits_ble_init(cits_ble_rx_callback_t callback)
     local_enrollment = display_passkey && cits_ui_has_touch();
 #endif
 
+    ble_hs_cfg.reset_cb = on_reset;
     ble_hs_cfg.sync_cb = on_sync;
     /* Keep NimBLE from evicting the active owner on store pressure. */
     ble_hs_cfg.store_status_cb = NULL;
@@ -802,9 +827,7 @@ static void enroll_on_host(struct ble_npl_event *event)
         return;
     }
     link_secured = false;
-    notify_enabled = false;
-    atomic_fetch_add(&connection_epoch, 1);
-    cits_platform_ble_disconnected();
+    invalidate_session();
     if (conn_handle != CITS_BLE_INVALID_CONN_HANDLE) {
         (void)ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     }
@@ -815,7 +838,7 @@ static void enroll_on_host(struct ble_npl_event *event)
 
 uint32_t cits_ble_epoch(void) { return atomic_load(&connection_epoch); }
 
-bool cits_ble_update_ready(uint32_t epoch)
+bool cits_ble_session_ready(uint32_t epoch)
 {
     return link_secured && notify_enabled && conn_handle != CITS_BLE_INVALID_CONN_HANDLE &&
            epoch == cits_ble_epoch();
@@ -825,7 +848,7 @@ static bool write_for_epoch(const uint8_t *data, size_t len, bool control, uint3
 {
     const uint16_t handle = conn_handle;
     if (data == NULL || len == 0 || len > CITS_BLE_MAX_WRITE_LEN ||
-        handle == CITS_BLE_INVALID_CONN_HANDLE || !cits_ble_update_ready(epoch)) return false;
+        handle == CITS_BLE_INVALID_CONN_HANDLE || !cits_ble_session_ready(epoch)) return false;
 
     uint8_t slot_index;
     if ((!control && uxQueueMessagesWaiting(tx_free_queue) <= CITS_BLE_CONTROL_RESERVE) ||
@@ -852,11 +875,11 @@ static bool write_for_epoch(const uint8_t *data, size_t len, bool control, uint3
 bool cits_ble_write(const uint8_t *data, size_t len, bool control)
 {
     const uint32_t epoch = cits_ble_epoch();
-    if (!cits_ble_update_ready(epoch)) return true;
+    if (!cits_ble_session_ready(epoch)) return true;
     return write_for_epoch(data, len, control, epoch);
 }
 
-bool cits_ble_write_update(const uint8_t *data, size_t len, uint32_t epoch)
+bool cits_ble_write_reply(const uint8_t *data, size_t len, uint32_t epoch)
 {
     return write_for_epoch(data, len, true, epoch);
 }

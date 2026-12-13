@@ -72,7 +72,7 @@ void cits_update_expire(void)
 {
     if (update.active &&
         (esp_timer_get_time() >= update.deadline ||
-         (!update.usb && !cits_ble_update_ready(update.epoch)))) cancel_update();
+         (!update.usb && !cits_ble_session_ready(update.epoch)))) cancel_update();
 }
 
 int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
@@ -81,7 +81,7 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
     if (!esp_secure_boot_enabled()) return ESP_ERR_NOT_SUPPORTED;
 
     cits_update_expire();
-    if (!usb && !cits_ble_update_ready(epoch)) return ESP_ERR_INVALID_STATE;
+    if (!usb && !cits_ble_session_ready(epoch)) return ESP_ERR_INVALID_STATE;
     if (update.staged) return ESP_ERR_INVALID_STATE;
 
     if (operation == 1) {
@@ -141,7 +141,7 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
         cits_ui_update(CITS_OTA_REJECTED, 0, 0);
         return err;
     }
-    if (!usb && !cits_ble_update_ready(epoch)) {
+    if (!usb && !cits_ble_session_ready(epoch)) {
         cits_ui_update(CITS_OTA_INTERRUPTED, 0, 0);
         return ESP_ERR_INVALID_STATE;
     }

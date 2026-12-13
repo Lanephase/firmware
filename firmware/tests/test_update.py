@@ -55,7 +55,7 @@ static esp_app_desc_t candidate = { "cits", "0.6.0@a123456789ab", 2 };
 static const uint8_t data[] = { 0xe9, 1, 2 };
 
 bool esp_secure_boot_enabled(void) { return secure; }
-bool cits_ble_update_ready(uint32_t supplied) { return supplied == epoch; }
+bool cits_ble_session_ready(uint32_t supplied) { return supplied == epoch; }
 int64_t esp_timer_get_time(void) { return now; }
 const esp_partition_t *esp_ota_get_running_partition(void) { return &running; }
 const esp_partition_t *esp_ota_get_next_update_partition(const esp_partition_t *p) {
@@ -172,3 +172,50 @@ class BluetoothUpdateReply(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(responses.result.done())
         responses.receive(None, expected[4:])
         self.assertEqual(responses.result.result(), 0x1503)
+
+
+class BluetoothWriteTests(unittest.IsolatedAsyncioTestCase):
+    async def test_mtu_changes_and_mid_record_failure(self):
+        with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+            from update_ble import update
+            from monitor_stats import cobs_decode
+
+        class Client:
+            is_connected = True
+            mtu_size = 23
+
+            def __init__(self, fail):
+                self.fail = fail
+                self.writes = []
+                self.ops = []
+                self.record = bytearray()
+
+            async def start_notify(self, _, receive):
+                self.receive = receive
+
+            async def write_gatt_char(self, _, data, *, response):
+                assert response
+                self.writes.append(len(data))
+                if self.fail and len(self.writes) == 4:
+                    raise RuntimeError("interrupted write")
+                if data.startswith(b"\x00"):
+                    self.record.clear()
+                    data = data[1:]
+                self.record.extend(data)
+                if self.record[-1] != 0:
+                    return
+                raw = cobs_decode(self.record[:-1])
+                self.record.clear()
+                self.ops.append(raw[12])
+                self.mtu_size = 517
+                request_id = int.from_bytes(raw[8:12], "little")
+                self.receive(None, encode_record(RESULT.pack(b"CTG1", 1, 8, RESULT.size, request_id, 0)))
+
+        client = Client(False)
+        await update(client, bytes(1025))
+        self.assertEqual(client.ops, [1, 2, 2, 3])
+        self.assertEqual(client.writes[:5], [20, 6, 512, 512, 26])
+        client = Client(True)
+        with self.assertRaisesRegex(RuntimeError, "interrupted"):
+            await update(client, bytes(1025))
+        self.assertEqual(client.ops, [1, 4])

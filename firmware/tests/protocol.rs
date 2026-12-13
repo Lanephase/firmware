@@ -342,3 +342,61 @@ fn firmware_update_checks_record_shape_on_both_transports() {
     assert_eq!(parse_record(&request, true), Request::Ignore);
     assert_eq!(parse_record(&request, false), Request::Ignore);
 }
+
+#[test]
+fn compact_result_is_per_request_and_keeps_correlation_and_length() {
+    let packet = [0xff; MAX_PACKET];
+    let mut out = [0; MAX_ENCODED];
+    for flags in [0, 1, 2, 3, 0x8001u16] {
+        let mut request = tx_raw(u32::MAX, &packet);
+        request[14..16].copy_from_slice(&flags.to_le_bytes());
+        let raw = decode(&frame(request));
+        let Request::Transmit {
+            id,
+            flags: parsed,
+            packet: body,
+        } = parse_record(&raw, false)
+        else {
+            panic!()
+        };
+        assert_eq!(parsed, flags);
+        let n = encode_tx_result(&mut out, id, OK, body.len() as u16, body, parsed).unwrap();
+        let reply = decode(&out[..n]);
+        let mut expected = b"CTG1\x01\x03\x14\x00".to_vec();
+        expected.extend(u32::MAX.to_le_bytes());
+        expected.extend(0i32.to_le_bytes());
+        expected.extend((MAX_PACKET as u16).to_le_bytes());
+        expected.extend([0, 0]);
+        if flags & 2 == 0 {
+            expected.extend(packet);
+        } else {
+            assert_eq!(n, 26);
+        }
+        expected.extend(bitwise_crc(&expected).to_le_bytes());
+        assert_eq!(reply, expected);
+    }
+}
+
+#[test]
+fn compact_result_preserves_errors_and_rejects_truncation() {
+    let mut out = [0; 26];
+    for status in [NO_MEM, INVALID_SIZE, INVALID_CRC, -1] {
+        let n = encode_tx_result(&mut out, 1, status, 999, &[], TX_COMPACT_RESULT).unwrap();
+        let mut legacy = [0; 26];
+        assert_eq!(encode_result(&mut legacy, 1, status, 999, &[]), Ok(n));
+        assert_eq!(out, legacy);
+    }
+    assert!(encode_tx_result(&mut out, 1, OK, 2, &[1], TX_COMPACT_RESULT).is_err());
+    assert!(encode_tx_result(&mut out[..25], 1, OK, 1, &[1], TX_COMPACT_RESULT).is_err());
+}
+
+#[test]
+fn full_ota_chunk_survives_small_capture_profiles() {
+    let mut raw = b"CTG1\x01\x07\x14\x00".to_vec();
+    raw.extend(1u32.to_le_bytes());
+    raw.extend(2u32.to_le_bytes());
+    raw.extend(0u32.to_le_bytes());
+    raw.extend([0xff; 1024]);
+    let record = decode(&frame(raw));
+    assert!(matches!(parse_record(&record,false), Request::Update{data,..} if data.len()==1024));
+}

@@ -255,12 +255,28 @@ every image and writes `firmware-manifest.json` (used by the release script).
 | Persistent owner bond | NimBLE Secure Connections, encrypted RX, encrypted/bonded notifications |
 | Replacement owner / stale-key recovery | Existing owner replaced after successful pairing; explicit enrollment needed |
 | Raw TX over either transport | Same type 2 request, fixed pool, 12 Mbit/s / 11a / BW20 radio adapter |
-| Correlated TX results and echo | Same type 3; successful submission echoes the supplied frame |
+| Correlated TX results and echo | Type 3 to the requester only, full echo by default |
 | Configurable LED pulse | GPIO27, active low, 35 ms by default, one-shot hardware timer service |
 | Android CAM / SREM / arbitrary packet support | Payload bytes pass through unchanged; generation stays in Android |
 
-For exact field offsets see `../firmware/README.md`. Reserved bits and unknown
-TX flags retain the original handling: only flag bit 0 selects system sequencing.
+### TX request and reply contract (CTG1 v1, little endian)
+
+Type 2 has a 16-byte header. The request ID (u32 at offset 8), packet length
+(u16 at 12) and flags (u16 at 14) precede the packet. Bit 0 selects system
+sequencing. Set bit 1 (0x0002) per request to suppress the successful echo
+since firmware 0.7.0. Other bits are ignored. Clients requesting compact results
+must also accept full echoes from older receivers. The USB monitor supports
+this option with `--compact`.
+
+Type 3 retains its 20-byte header with ID (u32 at 8), status (i32 at 12),
+original length (u16 at 16) and two reserved zero bytes. Only successful
+legacy results include the packet. Compact and error results occupy 24 bytes
+with CRC, 26 with COBS and terminator, 27 with the BLE resync delimiter.
+Subscribe before writing over BLE. Unsubscribing invalidates the session,
+including incomplete input, pending replies and jobs still awaiting dispatch.
+Use distinct IDs for outstanding requests. A missing reply leaves submission
+unknown. Do not retry automatically, as IDs provide correlation only.
+
 Bad CRC and size errors return the original ESP-IDF error codes. Unknown types
 and malformed COBS records are ignored. Capture sequence wraps as a `u32`.
 Receive timestamps retain the original Wi-Fi timestamp semantics, including the
