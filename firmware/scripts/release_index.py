@@ -1,0 +1,150 @@
+"""Offline release packaging and independent verification. Never creates a release."""
+import argparse
+import base64
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import struct
+
+ROOT = Path(__file__).resolve().parents[1]
+INDEX = "firmware-index.json"
+SIG = INDEX + ".sig"
+TAG = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
+LIMITS = {0x2000: 0x8000, 0x8000: 0x9000, 0x10000: 0x12000, 0x20000: 0x210000}
+
+
+def catalog():
+    boards = json.loads((ROOT / "images.json").read_text())["boards"]
+    for board in boards:
+        png = (ROOT / "artwork" / (board["id"] + ".png")).read_bytes()
+        if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > 160000:
+            raise ValueError("Invalid board illustration")
+        board["png"] = base64.b64encode(png).decode()
+    return boards
+
+
+def validate(image, data, version):
+    if (image["chip"] != "esp32c5" or len(data) != image["size"]
+            or hashlib.sha256(data).hexdigest() != image["sha256"]):
+        raise ValueError("Invalid image digest or target")
+    if image["mode"] == "ota":
+        if not 8192 <= len(data) <= 0x1f0000 or len(data) % 4096 or data[-4096:-4094] != b"\xe7\x02":
+            raise ValueError("Expected signed OTA image")
+        version += "@" + hashlib.sha256(image["board"].encode()).hexdigest()[:12]
+        app = data
+    elif image["mode"] == "recovery":
+        if [s["offset"] for s in image["segments"]] != list(LIMITS):
+            raise ValueError("Unexpected flash offsets")
+        for segment in image["segments"]:
+            start, size = segment["offset"], segment["size"]
+            if not 0 < size <= min(len(data), LIMITS[start]) - start or (start == 65536 and size != 8192):
+                raise ValueError("Unexpected flash size")
+        layout = [(1, 2, 0x9000, 0x6000), (1, 1, 0xf000, 0x1000), (1, 0, 0x10000, 8192),
+                  (0, 16, 0x20000, 0x1f0000), (0, 17, 0x210000, 0x1f0000)]
+        if (image["segments"][0]["size"] < 24 or image["segments"][1]["size"] < 192
+                or image["segments"][3]["size"] < 80
+                or data[0x2000] != 233 or data[0x200c:0x200e] != b"\x17\0"
+                or data[0x80a0:0x80a2] != b"\xeb\xeb"):
+            raise ValueError("Invalid recovery headers")
+        for i, row in enumerate(layout):
+            if struct.unpack_from("<HBBII", data, 0x8000 + i * 32) != (0x50aa, *row):
+                raise ValueError("Unexpected partition layout")
+        app = data[0x20000:]
+    else:
+        raise ValueError("Unknown image mode")
+    if (app[:1] != b"\xe9" or app[12:14] != b"\x17\0"
+            or app[48:80].split(b"\0")[0] != version.encode()):
+        raise ValueError("ESP32-C5 application version or board mismatch")
+
+
+def asset(name):
+    if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,180}\.bin", name):
+        raise ValueError("Invalid asset name")
+    return name
+
+
+def verify(folder, public, tag):
+    subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", public,
+                    "-in", folder / INDEX, "-sigfile", folder / SIG], check=True)
+    index = json.loads((folder / INDEX).read_bytes())
+    if not TAG.fullmatch(tag) or index["tag"] != tag or index["schema"] != 2 or not index["images"]:
+        raise ValueError("Wrong release identity")
+    expected = {INDEX, SIG}
+    ids = {i["board"] for i in index["images"]}
+    if index["boards"] != [b for b in catalog() if b["id"] in ids] or len(ids) != len(index["boards"]):
+        raise ValueError("Unexpected board set")
+    for image in index["images"]:
+        name = asset(image["file"])
+        if name in expected:
+            raise ValueError("Duplicate image")
+        expected.add(name)
+        validate(image, (folder / name).read_bytes(), tag[1:])
+    if any(p.is_symlink() for p in folder.iterdir()) or {p.name for p in folder.iterdir()} != expected:
+        raise ValueError("Unexpected files in release directory")
+
+
+def package(args):
+    manifest = json.loads((args.source / "firmware-manifest.json").read_bytes())
+    tag = "v" + manifest["version"]
+    if not TAG.fullmatch(tag) or manifest["schema"] != 1:
+        raise ValueError("Use a stable release version")
+    boards = [b for b in catalog() if b["id"] in args.board]
+    if len(boards) != len(args.board):
+        raise ValueError("Unknown or duplicate board")
+    images = []
+    args.out.mkdir(exist_ok=False)
+    for board in args.board:
+        jobs = [i for i in manifest["images"] if i["board"] == board]
+        if not jobs:
+            raise ValueError("Missing recovery image")
+        for job in jobs:
+            name = asset(job["file"])
+            data = (args.source / name).read_bytes()
+            image = dict(job, mode="recovery")
+            validate(image, data, tag[1:])
+            with (args.out / name).open("xb") as target:
+                target.write(data)
+            images.append(image)
+        if args.ota:
+            path = args.ota / (board + ".bin")
+            subprocess.run(["espsecure", "verify-signature", "--version", "2",
+                            "--keyfile", args.ota_public, path], check=True)
+            data = path.read_bytes()
+            name = f"lanephase-{board}-{tag}-ota.bin"
+            image = dict(board=board, chip="esp32c5", mode="ota", file=name,
+                         size=len(data), sha256=hashlib.sha256(data).hexdigest())
+            validate(image, data, tag[1:])
+            with (args.out / name).open("xb") as target:
+                target.write(data)
+            images.append(image)
+    index = dict(schema=2, tag=tag, boards=boards, images=images)
+    (args.out / INDEX).write_bytes(json.dumps(index, sort_keys=True).encode())
+    subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", args.private,
+                    "-in", args.out / INDEX, "-out", args.out / SIG], check=True)
+    verify(args.out, args.public, tag)
+
+
+if __name__ == "__main__":
+    cli = argparse.ArgumentParser(description=__doc__)
+    sub = cli.add_subparsers(dest="action", required=True)
+    preview = sub.add_parser("preview")
+    preview.add_argument("output", type=Path)
+    pack = sub.add_parser("package")
+    for key in ["source", "out", "private", "public", "ota", "ota-public"]:
+        pack.add_argument("--" + key, type=Path, required=not key.startswith("ota"))
+    pack.add_argument("--board", action="append", required=True)
+    check = sub.add_parser("verify")
+    check.add_argument("folder", type=Path)
+    check.add_argument("--tag", required=True)
+    check.add_argument("--public", type=Path, required=True)
+    options = cli.parse_args()
+    if options.action == "preview":
+        options.output.write_bytes(json.dumps(catalog()).encode())
+    elif options.action == "verify":
+        verify(options.folder, options.public, options.tag)
+    else:
+        if bool(options.ota) != bool(options.ota_public):
+            cli.error("--ota and --ota-public must be supplied together")
+        package(options)

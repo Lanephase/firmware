@@ -80,7 +80,18 @@ jobs:
               cargo fmt --check
               cargo clippy --locked --all-targets --features firmware -- -D warnings
               version=$(python3 -c "import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"package\"][\"version\"])")
-              python3 scripts/build_images.py --version "$version-ci" --out /tmp/firmware-images
+              python3 scripts/build_images.py --version "$version" --out /tmp/firmware-images
+              umask 077
+              keys=$(mktemp -d)
+              openssl genpkey -algorithm Ed25519 -out "$keys/test.pem"
+              openssl pkey -in "$keys/test.pem" -pubout -out "$keys/test.pub"
+              boards=()
+              for profile in boards/*.defaults; do
+                id=$(basename "$profile" .defaults)
+                boards+=(--board "$id")
+              done
+              python3 scripts/release_index.py package --source /tmp/firmware-images --out /tmp/index-test \
+                --private "$keys/test.pem" --public "$keys/test.pub" "${boards[@]}"
             '
       - name: Verify the production OTA signing path
         run: |
