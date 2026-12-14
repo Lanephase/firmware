@@ -32,7 +32,8 @@ def constant(name, value, kind):
     parts = name.split("_")
     swift = parts[0] + "".join(x.title() for x in parts[1:])
     typ = "Int" if kind == "usize" else kind.replace("u","UInt").replace("i32","Int32")
-    sw.append(f"  static let {swift}: {typ} = {value}")
+    literal = f"{value:_}" if value >= 10000 else str(value)
+    sw.append(f"  static let {swift}: {typ} = {literal}")
 
 for name in ("frame","major","minor"):
     constant(name, spec[name], "u8" if name == "frame" else "u16")

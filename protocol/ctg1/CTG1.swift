@@ -59,10 +59,10 @@ enum CTG1 {
   static let offsetLayout: Int = 32
   static let offsetProfile: Int = 36
   static let layout4: UInt32 = 260
-  static let slot4: UInt32 = 1966080
+  static let slot4: UInt32 = 1_966_080
   static let layout8: UInt32 = 264
-  static let slot8: UInt32 = 4063232
+  static let slot8: UInt32 = 4_063_232
   static let layout16: UInt32 = 272
-  static let slot16: UInt32 = 8257536
+  static let slot16: UInt32 = 8_257_536
   static let credentialLengths = [0, 97, 32, 192, 72, 32, 32, 32]
 }
