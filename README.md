@@ -108,7 +108,7 @@ environment. Laboratory credentials require authenticated passkey pairing.
 ## Inside the firmware
 
 - **Capture and transport.** Rust and Embassy manage bounded packet buffers,
-  CTG1 framing and the USB and BLE data paths. [Transport counters](docs/DEBUG_DIAGNOSTICS.md)
+  [CTG1 framing and compatibility](protocol/ctg1/README.md) and the USB and BLE data paths. [Transport counters](docs/DEBUG_DIAGNOSTICS.md)
   help distinguish capture loss from a slow client.
 - **Display and touch.** A shared UI model separates the screen state from
   the [board drivers](firmware/main/boards). The reference board uses a

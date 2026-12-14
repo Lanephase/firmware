@@ -5,7 +5,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from release_index import ROOT, verify
+from release_index import ROOT, INDEX, verify
+from qualification import require_evidence
 
 
 def main():
@@ -14,8 +15,10 @@ def main():
     parser.add_argument("--tag", required=True)
     parser.add_argument("--hardware-qualified", required=True, action="store_true",
                         help="confirm hardware qualification for every image and board")
+    parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
     verify(args.folder, ROOT / "index-public.pem", args.tag)
+    require_evidence(args.evidence, args.folder / INDEX)
     gh = ["gh", "release"]
     repo = ["--repo", "Lanephase/firmware"]
     draft = json.loads(subprocess.check_output(

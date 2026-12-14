@@ -71,6 +71,8 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-llvm-cov@0.9.2
+      - name: Verify the CTG1 schema and Rust and Swift wire fixtures
+        run: bash ../protocol/ctg1/check.sh
       - name: Run script and native host tests
         run: |
           python3 -m unittest discover -s tests

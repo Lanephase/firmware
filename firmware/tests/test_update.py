@@ -57,6 +57,7 @@ static esp_app_desc_t candidate = { "cits", "0.6.0@a123456789ab", 2 };
 static const uint8_t data[] = { 0xe9, 1, 2 };
 
 bool esp_secure_boot_enabled(void) { return secure; }
+uint32_t cits_platform_slot(void) { return inactive.size; }
 bool cits_ble_session_ready(uint32_t supplied) { return supplied == epoch; }
 int64_t esp_timer_get_time(void) { return now; }
 const esp_partition_t *esp_ota_get_running_partition(void) { return &running; }

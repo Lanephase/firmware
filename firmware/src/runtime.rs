@@ -37,6 +37,9 @@ unsafe extern "C" {
     fn cits_platform_enroll();
     fn cits_lab_credentials(epoch: u32, op: u8, data: *const u8, length: usize, out: *mut u8)
         -> u8;
+    fn cits_platform_slot() -> u32;
+    fn cits_ble_credential_ready(epoch: u32) -> bool;
+    fn cits_platform_display() -> bool;
     fn cits_platform_identity(version: *mut u8) -> u8;
     fn cits_platform_update(
         usb: bool,
@@ -461,6 +464,24 @@ async fn input(usb: bool) {
                     let n = wire::encode_credentials(&mut out, id, op, status, &body)
                         .expect("bounded credential reply");
                     origin.reply(&out[..n]);
+                }
+                Request::Discover { id } => {
+                    let mut version = [0; 32];
+                    // SAFETY: the C identity writer accepts exactly 32 bytes. All
+                    // remaining functions read state synchronously without retaining pointers.
+                    let facts = unsafe {
+                        wire::Discovery {
+                            profile: cits_platform_identity(version.as_mut_ptr()),
+                            slot: cits_platform_slot(),
+                            display: cits_platform_display(),
+                            certificates: !usb && config::LAB_CREDENTIALS,
+                            authenticated: !usb && cits_ble_credential_ready(link_epoch),
+                            busy: cits_update_pending() || TX_POOL.has_leases(),
+                        }
+                    };
+                    if let Ok(n) = wire::encode_capabilities(&mut out, id, facts) {
+                        origin.reply(&out[..n]);
+                    }
                 }
                 Request::Identity { id } => {
                     let mut version = [0; 32];

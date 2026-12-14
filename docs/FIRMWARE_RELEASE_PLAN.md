@@ -60,7 +60,7 @@ python3 scripts/release_index.py verify "$PACKAGE" --public index-public.pem --t
 ```
 
 On an authorized upload machine, use
-`python3 scripts/upload_draft.py "$PACKAGE" --tag "$TAG" --hardware-qualified`
+`python3 scripts/upload_draft.py "$PACKAGE" --tag "$TAG" --hardware-qualified --evidence "$REPORT"`
 only with the approved stable tag (vMAJOR.MINOR.PATCH) and its existing
 empty GitHub draft. This verifies the package, uploads the complete set,
 downloads the assets again and compares them byte for byte. It cannot
@@ -71,3 +71,22 @@ CI uses disposable keys and never distributes its test packages.
 To update artwork, regenerate the SVG and PNG files with
 `python3 artwork/render.py` and librsvg. Export the offline catalog with
 `python3 scripts/release_index.py preview /path/to/App/Resources/FirmwareBoards.json`.
+
+
+### Private hardware report
+
+Keep the report and hardware logs outside the package. See
+[the validator](../firmware/scripts/qualification.py) and its
+[synthetic test](../firmware/tests/test_qualification.py) for exact JSON keys.
+Use schema 1 with tag, SHA-256 of the signed index bytes and of
+`protocol/ctg1/schema.json`. Include one physical run for each indexed board,
+image and Apple platform. Supply device revision, OS version, app and previous
+distributed app build identifiers (e.g. 0.1.0+1), legacy receiver version and
+the digest of a nonempty private log named <sha256>.log next to the report.
+Only record actual passes. Test the previous app with this candidate, the
+candidate app with a supported previous receiver and an incompatible receiver.
+Test USB recovery on macOS only. For recovery images interrupt a transfer,
+reconnect and verify safe recovery. OTA requires rollback and wrong-image checks.
+Reviewers must authenticate logs and check the builds against distribution records.
+The upload tool checks completeness and hashes. GitHub manual publication and
+the truth of operator assertions remain separate review responsibilities.

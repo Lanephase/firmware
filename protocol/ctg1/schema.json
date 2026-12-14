@@ -1,0 +1,23 @@
+{
+  "magic": "CTG1", "frame": 1, "major": 1, "minor": 0,
+  "encoding": "COBS", "byteOrder": "little", "checksum": "CRC32",
+  "profiles": {"development":0,"reservedSignedOpen":1,"secureBoot":2},
+  "compatibility": {
+    "legacyReadOnly":["0.9.0"], "discoverySince":"0.10.0",
+    "boardCatalog":"firmware/images.json", "discoveryTimeoutSeconds":2,
+    "signedUpdateProfiles":[2], "credentialProfiles":[0]
+  },
+  "types": {
+    "capture": [1,32], "submit": [2,16], "result": [3,20], "enroll": [4,12],
+    "enrolled": [5,16], "statistics": [6,112], "update": [7,20], "updated": [8,16],
+    "identity": [9,12], "identified": [10,48], "credential": [11,16], "credentials": [12,16],
+    "discover": [13,12], "capabilities": [14,40]
+  },
+  "features": {"capture":1,"statistics":2,"lab":4,"certificates":8,"ota":16,"display":32},
+  "fields": {"major":[12,2],"minor":[14,2],"compiled":[16,4],"allowed":[20,4],
+             "packet":[24,2],"chunk":[26,2],"slot":[28,4],"layout":[32,4],"profile":[36,1]},
+  "credentialLengths":[0,97,32,192,72,32,32,32],
+  "maxChunk":1024,
+  "errors":{"ok":0,"no_mem":257,"invalid_state":259,"invalid_size":260,"not_supported":262,"timeout":263,"invalid_crc":265},
+  "layouts":{"4":[260,1966080],"8":[264,4063232],"16":[272,8257536]}
+}

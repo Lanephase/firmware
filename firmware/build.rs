@@ -29,7 +29,13 @@ fn main() {
         matches!(freq, 5860 | 5870 | 5880 | 5890 | 5900),
         "unsupported ITS-G5 channel center"
     );
-    let out = format!("pub const MAX_PACKET: usize = {max_packet};\npub const RX_POOL: usize = {rx};\npub const TX_POOL: usize = {tx};\npub const FREQUENCY: u16 = {freq};\npub const BROADCAST_ONLY: bool = {broadcast};\npub const RX_ONLY: bool = {rx_only};\n");
+    let lab = !config.lines().any(|line| {
+        matches!(
+            line,
+            "CONFIG_SECURE_BOOT=y" | "CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT=y"
+        )
+    });
+    let out = format!("pub const MAX_PACKET: usize = {max_packet};\npub const RX_POOL: usize = {rx};\npub const TX_POOL: usize = {tx};\npub const FREQUENCY: u16 = {freq};\npub const BROADCAST_ONLY: bool = {broadcast};\npub const RX_ONLY: bool = {rx_only};\npub const LAB_CREDENTIALS: bool = {lab};\n");
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("config.rs"),
         out,

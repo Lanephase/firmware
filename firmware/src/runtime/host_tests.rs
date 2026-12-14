@@ -39,6 +39,18 @@ extern "C" fn consumed() {}
 extern "C" fn pending() -> bool {
     false
 }
+#[export_name = "cits_platform_slot"]
+extern "C" fn slot() -> u32 {
+    wire::ctg1::SLOT_16
+}
+#[export_name = "cits_ble_credential_ready"]
+extern "C" fn credential_ready(epoch: u32) -> bool {
+    epoch == 42
+}
+#[export_name = "cits_platform_display"]
+extern "C" fn display() -> bool {
+    true
+}
 #[export_name = "cits_platform_identity"]
 extern "C" fn identity(_: *mut u8) -> u8 {
     0
@@ -129,13 +141,14 @@ fn capture_backpressure_statistics_and_link_reset() {
     assert!(input(&frame, true, 0));
     assert!(usb.as_mut().poll(&mut cx).is_pending());
     assert_eq!(routing_tests::USB_CALLS.load(Ordering::Relaxed), start + 1);
-    let mut requests = record(b"CTG1\x01\x04\x0c\0\x01\0\0\0");
+    let mut requests = record(b"CTG1\x01\x0d\x0c\x00\x78\x56\x34\x12");
+    requests.extend(record(b"CTG1\x01\x04\x0c\0\x01\0\0\0"));
     requests.extend(record(b"CTG1\x01\x07\x14\0\x01\0\0\0\x04\0\0\0\0\0\0\0"));
     let info = record(b"CTG1\x01\x0b\x10\0\x01\0\0\0\0\x01\0\0");
     requests.extend(&info); // BLE-only command must be ignored on USB.
     assert!(input(&requests, true, 0));
     assert!(usb.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(routing_tests::USB_CALLS.load(Ordering::Relaxed), start + 3);
+    assert_eq!(routing_tests::USB_CALLS.load(Ordering::Relaxed), start + 4);
     let replies = routing_tests::BLE_CALLS.load(Ordering::Relaxed);
     assert!(input(&info, false, 42));
     assert!(ble.as_mut().poll(&mut cx).is_pending());

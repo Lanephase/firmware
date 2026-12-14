@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "cits_ble.h"
+#include "platform.h"
+#include "ctg1.h"
 #include "esp_ota_ops.h"
 #include "esp_secure_boot.h"
 #include "esp_timer.h"
@@ -127,7 +129,8 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
     if (operation == 1) {
         if (update.active) return ESP_ERR_INVALID_STATE;
         const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
-        if (value == 0 || target == NULL || value > target->size) return ESP_ERR_INVALID_SIZE;
+        if (value == 0 || target == NULL || value > target->size ||
+            cits_platform_slot() != target->size) return ESP_ERR_INVALID_SIZE;
         esp_err_t err = esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &update.handle);
         if (err != ESP_OK) return err;
         update.active = true;
@@ -146,7 +149,7 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
         return ESP_OK;
     }
     if (operation == 2) {
-        if (value != update.received || length == 0 || length > 1024 ||
+        if (value != update.received || length == 0 || length > CTG1_MAX_CHUNK ||
             length > update.expected - update.received) return ESP_ERR_INVALID_SIZE;
         esp_err_t err = esp_ota_write(update.handle, data, length);
         if (err != ESP_OK) {
