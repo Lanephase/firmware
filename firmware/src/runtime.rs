@@ -698,8 +698,8 @@ mod tests {
 #[cfg(test)]
 mod routing_tests {
     use super::*;
-    static USB_CALLS: AtomicU32 = AtomicU32::new(0);
-    static BLE_CALLS: AtomicU32 = AtomicU32::new(0);
+    pub(super) static USB_CALLS: AtomicU32 = AtomicU32::new(0);
+    pub(super) static BLE_CALLS: AtomicU32 = AtomicU32::new(0);
 
     #[export_name = "cits_platform_emit"]
     extern "C" fn mock_emit(_: *const u8, _: usize, control: bool, usb_only: bool) -> u32 {
@@ -715,6 +715,9 @@ mod routing_tests {
 
     #[test]
     fn replies_never_fall_back_to_another_transport() {
+        let _guard = host_tests::SERIAL.lock().unwrap();
+        USB_CALLS.store(0, Ordering::Relaxed);
+        BLE_CALLS.store(0, Ordering::Relaxed);
         let mut out = [0; MAX_ENCODED];
         Origin::Usb.reject(&mut out, 1, wire::INVALID_SIZE, 0);
         Origin::Ble(42).reject(&mut out, 1, wire::NO_MEM, 3);
@@ -725,3 +728,6 @@ mod routing_tests {
         assert_eq!(CITS_OUTPUT_DROPS.load(Ordering::Relaxed), 1);
     }
 }
+
+#[cfg(test)]
+mod host_tests;

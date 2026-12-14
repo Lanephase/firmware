@@ -42,8 +42,16 @@ if ! printf '%s' "$subject" |
         "Breaking change through '!' after the type and 'BREAKING CHANGE:' in the body."
 fi
 
-if [ "${#subject}" -gt 100 ]; then
-    fail "The subject line is ${#subject} characters long, 100 are allowed."
+limit=100
+# Machine-generated dependency names and version ranges may exceed 100.
+# Only GitHub's verified Dependabot identity receives the extended limit.
+if [ "${PR_AUTHOR_ID:-}" = "49699333" ]; then
+    case "$subject" in
+        "ci: bump "*|"build: bump "*) limit=180 ;;
+    esac
+fi
+if [ "${#subject}" -gt "$limit" ]; then
+    fail "The subject line is ${#subject} characters long, $limit are allowed."
 fi
 
 # --- Attribution trailers -------------------------------------------------
