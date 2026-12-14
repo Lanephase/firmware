@@ -550,7 +550,7 @@ fn discovery_profiles_and_layouts() {
                         writable && !cits_to_go_firmware::config::RX_ONLY
                     );
                     assert_eq!(allowed & 8 != 0, writable && authenticated && profile == 0);
-                    assert_eq!(allowed & 16 != 0, writable && profile == 2);
+                    assert_eq!(allowed & 16 != 0, writable && profile != 0);
                     assert!(encode_capabilities(&mut out[..n - 1], 42, facts).is_err());
                 }
             }

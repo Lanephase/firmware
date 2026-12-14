@@ -47,7 +47,7 @@ def profiles(catalog, defaults):
     touch = "waveshare-c5-touch-lcd-169"
     if touch not in boards:
         raise ValueError("Missing reference board")
-    return [{"board": b, "profile": "development"} for b in boards] + [
+    return [{"board": b, "profile": mode} for b in boards for mode in ("development", "open-ota")] + [
         {"board": touch, "profile": p} for p in ("production", "rx-only")
     ]
 

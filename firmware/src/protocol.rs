@@ -368,7 +368,7 @@ pub fn encode_capabilities(
         SLOT_16 => LAYOUT_16,
         _ => 0,
     };
-    if facts.profile == PROFILE_SECURE_BOOT && layout != 0 {
+    if matches!(facts.profile, PROFILE_SIGNED_OPEN | PROFILE_SECURE_BOOT) && layout != 0 {
         compiled |= FEATURE_OTA;
     }
     let mut allowed = compiled;

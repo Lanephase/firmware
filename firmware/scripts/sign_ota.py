@@ -13,8 +13,8 @@ from update_usb import MAX_APP_SIZE, read_signed_image
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--private-key", required=True, type=Path, help="offline RSA-3072 PEM key")
-    parser.add_argument("--public-key", required=True, type=Path, help="provisioned RSA public key")
-    parser.add_argument("application", type=Path, help="unsigned production application")
+    parser.add_argument("--public-key", required=True, type=Path, help="trusted RSA public key for this profile")
+    parser.add_argument("application", type=Path, help="unsigned open-ota or production application")
     parser.add_argument("output", type=Path, help="new output file (must not already exist)")
     args = parser.parse_args()
     if args.output.exists() or args.output.is_symlink():
@@ -23,7 +23,7 @@ def main():
         parser.error("unsigned application leaves no room for the signature sector")
     with args.application.open("rb") as source:
         if source.read(1) != b"\xe9":
-            parser.error("expected a production application binary")
+            parser.error("expected an ESP application binary")
     with tempfile.TemporaryDirectory() as work:
         signed = Path(work) / "signed.bin"
         subprocess.run(["espsecure", "sign-data", "--version", "2", "--keyfile",

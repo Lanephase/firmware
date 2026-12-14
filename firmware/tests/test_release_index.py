@@ -19,6 +19,23 @@ class ReleaseIndex(unittest.TestCase):
         self.assertEqual(len(boards), 5)
         self.assertEqual(len({b["png"] for b in boards}), len(boards))
 
+    def test_open_identity_and_single_signature(self):
+        board = release.catalog()[0]["id"]
+        data = bytearray(8192)
+        data[0], data[12] = 233, 23
+        data[48:66] = b"1.0.0@" + hashlib.sha256(("open:" + board).encode()).hexdigest()[:12].encode()
+        data[4096:4098] = bytes([231, 2])
+        data[4096+1216:] = b"\xff" * (4096-1216)
+        def check(mode):
+            release.validate(dict(board=board, chip="esp32c5", mode=mode, size=len(data),
+                                  sha256=hashlib.sha256(data).hexdigest()), data, "1.0.0")
+        check("open-ota")
+        with self.assertRaisesRegex(ValueError, "version or board"):
+            check("ota")
+        data[4096+1216] = 231
+        with self.assertRaisesRegex(ValueError, "block zero"):
+            check("open-ota")
+
     def test_offline_roundtrip_and_tamper(self):
         with tempfile.TemporaryDirectory() as temp:
             d = Path(temp)

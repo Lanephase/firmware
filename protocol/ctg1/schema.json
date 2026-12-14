@@ -1,11 +1,11 @@
 {
   "magic": "CTG1", "frame": 1, "major": 1, "minor": 0,
   "encoding": "COBS", "byteOrder": "little", "checksum": "CRC32",
-  "profiles": {"development":0,"reservedSignedOpen":1,"secureBoot":2},
+  "profiles": {"development":0,"signedOpen":1,"secureBoot":2},
   "compatibility": {
     "legacyReadOnly":["0.9.0"], "discoverySince":"0.10.0",
     "boardCatalog":"firmware/images.json", "discoveryTimeoutSeconds":2,
-    "signedUpdateProfiles":[2], "credentialProfiles":[0]
+    "signedUpdateProfiles":[1,2], "credentialProfiles":[0]
   },
   "types": {
     "capture": [1,32], "submit": [2,16], "result": [3,20], "enroll": [4,12],

@@ -48,15 +48,10 @@ was accessed. The standards below identify the editions and clauses inspected.
   rejects conflicting names and checks the Waveshare display flag. A profile
   derived from build defaults cannot detect the physical board. A raw build
   without an identified board remains unqualified. Profile 0 cannot update.
-- **Integration boundary.** GitHub main lacked discovery. This candidate
-  incorporates only the discovery-related changes from the unmerged
-  `fix/signed-open-ota` working tree, adapting advertisement to this baseline.
-  That separate tree contains commit `c7cf341` plus uncommitted changes. Its
-  open OTA implementation, test migration and build pipeline are excluded.
-  Profile 1 requires its distinct SHA-256 input with the `open:` prefix and
-  signed-update verification. Do not advertise profile 1 before integrating
-  that verification. Reconcile CMake, update state and version numbers when
-  combining branches. Do not apply the discovery change twice.
+- **Integration update (0.11.0).** Profile 1 uses the SHA-256 prefix of
+  `open:<board-id>` and ESP-IDF software signature verification. Its signed
+  initial installation and OTA payload are checked for byte equality. Hardware
+  qualification remains outstanding.
 
 ## Verification
 

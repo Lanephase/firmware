@@ -40,7 +40,7 @@ for name in ("frame","major","minor"):
 constant("max_chunk",spec["maxChunk"],"usize")
 constant("discovery_timeout",spec["compatibility"]["discoveryTimeoutSeconds"],"usize")
 for name,value in spec["profiles"].items():
-    constant("profile_"+name.replace("SignedOpen","_signed_open").replace("Boot","_boot"),value,"u8")
+    constant("profile_"+name.replace("Open","_open").replace("Boot","_boot"),value,"u8")
 for name,(code,length) in spec["types"].items():
     constant(name,code,"u8")
     constant(name+"_header",length,"u16")

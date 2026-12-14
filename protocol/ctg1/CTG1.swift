@@ -6,7 +6,7 @@ enum CTG1 {
   static let maxChunk: Int = 1024
   static let discoveryTimeout: Int = 2
   static let profileDevelopment: UInt8 = 0
-  static let profileReservedSignedOpen: UInt8 = 1
+  static let profileSignedOpen: UInt8 = 1
   static let profileSecureBoot: UInt8 = 2
   static let capture: UInt8 = 1
   static let captureHeader: UInt16 = 32

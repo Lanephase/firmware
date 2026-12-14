@@ -73,6 +73,38 @@ To update artwork, regenerate the SVG and PNG files with
 `python3 scripts/release_index.py preview /path/to/App/Resources/FirmwareBoards.json`.
 
 
+### Owner-flashable boards
+
+Firmware 0.11.0 adds profile 1 for stock ESP32-C5 boards. Use a dedicated,
+persistent offline RSA-3072 signing key for this profile. Keep the Ed25519
+index key and factory signing key separate. Never use a disposable CI key
+for distributed images. Follow [Espressif’s software verification guidance](https://docs.espressif.com/projects/esp-idf/en/stable/esp32c5/security/secure-boot-v2.html).
+The key in the first signature block of the installed app authenticates updates.
+There is no hardware root of trust against physical replacement of flash contents.
+Changing that key requires a new trusted USB installation.
+
+From firmware/ build the inputs in a fresh directory. Transfer them to the
+offline signer. Never flash or distribute unsigned build inputs.
+
+```sh
+BOARD=waveshare-c5-touch-lcd-169
+python3 scripts/build_images.py --open-ota --version "$VERSION" --board "$BOARD" --out "$INPUTS"
+python3 scripts/sign_ota.py --private-key "$OPEN_KEY" --public-key "$OPEN_PUBLIC" \
+  "$INPUTS/$BOARD.unsigned.bin" "$SIGNED/$BOARD.bin"
+python3 scripts/release_index.py package --source "$INPUTS" --out "$PACKAGE" \
+  --board "$BOARD" --private "$INDEX_KEY" --public index-public.pem \
+  --open-ota "$SIGNED" --open-ota-public "$OPEN_PUBLIC"
+```
+
+Sign the initial app as well as every update. The packager verifies that the
+signed app matches the build, generates open-recovery and open-ota together
+and checks that the installed app matches the OTA bytes. Use the Mac manager
+for the initial USB installation. Check the existing partition layout before
+migration. Never use a production board for this procedure. Subsequent
+updates require a higher version, the same board profile and the same signer.
+The private report must cover both artifacts including wrong-key and unsigned
+image rejection. Do not claim physical qualification based on host tests.
+
 ### Private hardware report
 
 Keep the report and hardware logs outside the package. See

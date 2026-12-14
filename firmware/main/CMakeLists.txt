@@ -1,3 +1,11 @@
+if(CITS_OPEN_BOARD AND (CONFIG_SECURE_BOOT OR CONFIG_SECURE_FLASH_ENC_ENABLED OR
+   NOT CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT OR NOT CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME))
+    message(FATAL_ERROR "Open OTA requires software RSA verification without hardware provisioning")
+endif()
+if(CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT AND NOT CITS_OPEN_BOARD)
+    message(FATAL_ERROR "Missing open OTA board identity")
+endif()
+
 if(CONFIG_SECURE_BOOT AND NOT CITS_PRODUCTION_BOARD)
     message(FATAL_ERROR "Use the production board profile to set the signed OTA identity.")
 endif()

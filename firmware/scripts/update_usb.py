@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stage a signed ESP32-C5 application on a Secure Boot device over USB."""
+"""Stage a signed ESP32-C5 application on a signed open or Secure Boot device over USB."""
 
 import argparse
 import struct

@@ -35,15 +35,20 @@ def slot_size(board):
 
 def validate(image, data, version):
     slot = slot_size(image["board"])
-    version += "@" + hashlib.sha256(image["board"].encode()).hexdigest()[:12]
+    label = ("open:" if image["mode"] in ("open-ota", "open-recovery") else "") + image["board"]
+    version += "@" + hashlib.sha256(label.encode()).hexdigest()[:12]
     if (image["chip"] != "esp32c5" or len(data) != image["size"]
             or hashlib.sha256(data).hexdigest() != image["sha256"]):
         raise ValueError("Invalid image digest or target")
-    if image["mode"] == "ota":
+    if image["mode"] in ("ota", "open-ota"):
         if not 8192 <= len(data) <= slot or len(data) % 4096 or data[-4096:-4094] != b"\xe7\x02":
             raise ValueError("Expected signed OTA image")
+        # ESP-IDF trusts the first RSA block on an owner-flashable board.
+        # espsecure accepts a match in any block, so exclude multi-key inputs here.
+        if image["mode"] == "open-ota" and data[-4096+1216:] != b"\xff" * (4096-1216):
+            raise ValueError("Signed-open OTA requires exactly one RSA signature in block zero")
         app = data
-    elif image["mode"] == "recovery":
+    elif image["mode"] in ("recovery", "open-recovery"):
         if [s["offset"] for s in image["segments"]] != list(LIMITS):
             raise ValueError("Unexpected flash offsets")
         for segment in image["segments"]:
@@ -64,6 +69,9 @@ def validate(image, data, version):
             if struct.unpack_from("<HBBII", data, 0x8000 + i * 32) != (0x50aa, *row):
                 raise ValueError("Unexpected partition layout")
         app = data[0x20000:]
+        if image["mode"] == "open-recovery":
+            if image["segments"][-1]["size"] != len(app) or app[-4096:-4094] != b"\xe7\x02":
+                raise ValueError("Missing complete signed recovery app")
     else:
         raise ValueError("Unknown image mode")
     if (app[:1] != b"\xe9" or app[12:14] != b"\x17\0"
@@ -93,6 +101,16 @@ def verify(folder, public, tag):
             raise ValueError("Duplicate image")
         expected.add(name)
         validate(image, (folder / name).read_bytes(), tag[1:])
+    for board in ids:
+        modes = {i["mode"]: i for i in index["images"] if i["board"] == board}
+        if len(modes) != sum(i["board"] == board for i in index["images"]):
+            raise ValueError("Duplicate board image mode")
+        if "open-ota" in modes or "open-recovery" in modes:
+            if not {"open-ota", "open-recovery"} <= modes.keys():
+                raise ValueError("Open OTA requires its signed initial installation")
+            initial = (folder / modes["open-recovery"]["file"]).read_bytes()
+            if initial[0x20000:] != (folder / modes["open-ota"]["file"]).read_bytes():
+                raise ValueError("Open OTA and initial installation differ")
     if any(p.is_symlink() for p in folder.iterdir()) or {p.name for p in folder.iterdir()} != expected:
         raise ValueError("Unexpected files in release directory")
 
@@ -111,10 +129,32 @@ def package(args):
         jobs = [i for i in manifest["images"] if i["board"] == board]
         if not jobs:
             raise ValueError("Missing recovery image")
+        if args.open_ota:
+            path = args.open_ota / (board + ".bin")
+            subprocess.run(["espsecure", "verify-signature", "--version", "2",
+                            "--keyfile", args.open_ota_public, path], check=True)
+            signed = path.read_bytes()
+            ota_name = f"lanephase-{board}-{tag}-open-ota.bin"
+            ota = dict(board=board, chip="esp32c5", mode="open-ota", file=ota_name,
+                       size=len(signed), sha256=hashlib.sha256(signed).hexdigest())
+            validate(ota, signed, tag[1:])
+            with (args.out / ota_name).open("xb") as target:
+                target.write(signed)
+            images.append(ota)
         for job in jobs:
             name = asset(job["file"])
             data = (args.source / name).read_bytes()
             image = dict(job, mode="recovery")
+            if args.open_ota:
+                app = data[0x20000:]
+                padded = app + b"\xff" * (-len(app) % 4096)
+                if (len(jobs) != 1 or len(data) != job["size"]
+                        or hashlib.sha256(data).hexdigest() != job["sha256"]
+                        or signed[:-4096] != padded):
+                    raise ValueError("Signed application differs from open board build")
+                data = data[:0x20000] + signed
+                image.update(mode="open-recovery", size=len(data), sha256=hashlib.sha256(data).hexdigest())
+                image["segments"][-1]["size"] = len(signed)
             validate(image, data, tag[1:])
             with (args.out / name).open("xb") as target:
                 target.write(data)
@@ -146,6 +186,8 @@ if __name__ == "__main__":
     pack = sub.add_parser("package")
     for key in ["source", "out", "private", "public", "ota", "ota-public"]:
         pack.add_argument("--" + key, type=Path, required=not key.startswith("ota"))
+    pack.add_argument("--open-ota", type=Path)
+    pack.add_argument("--open-ota-public", type=Path)
     pack.add_argument("--board", action="append", required=True)
     check = sub.add_parser("verify")
     check.add_argument("folder", type=Path)
@@ -159,4 +201,6 @@ if __name__ == "__main__":
     else:
         if bool(options.ota) != bool(options.ota_public):
             cli.error("--ota and --ota-public must be supplied together")
+        if bool(options.open_ota) != bool(options.open_ota_public):
+            cli.error("--open-ota and --open-ota-public must be supplied together")
         package(options)
