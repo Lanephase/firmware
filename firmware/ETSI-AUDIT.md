@@ -109,3 +109,10 @@ The TS 102 941 and TS 103 097 findings remain open. There is no external
 enrollment or authorization service, production permission validation, trust
 list lifecycle, hardware key isolation or secured ITS signing in this change.
 The records have no effect on the existing radio path or OTA policy.
+
+## Storage follow-up for 0.9.0
+
+The earlier 24 KiB partition layout and slot sizes above are historical.
+The current [storage guide](README.md#storage-and-migration) covers the 128 KiB
+NVS migration and application slot geometry. Qualification requires an actual
+device test of low-space writes, bond persistence, reboot and rollback.

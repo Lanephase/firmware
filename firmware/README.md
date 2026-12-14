@@ -75,7 +75,7 @@ nix run .#flash -- /dev/ttyACM0
 
 `cits-build` runs the host checks and builds/merges the complete firmware.
 `cits-flash` builds as needed and uses IDF's separate flash segments, preserving
-NVS/BLE bonds. It does not flash the merged image. Select your actual serial
+NVS/BLE bonds on an unchanged layout. It does not flash the merged image. Select your actual serial
 port and make sure your account can access it (usually the `dialout` or `uucp`
 group on Linux). If automatic reset fails, enter the board's ROM download mode
 using BOOT/RESET and retry. Close serial monitors before flashing.
@@ -131,14 +131,16 @@ For script regression checks (no hardware required):
 python3 -m unittest discover -s tests -p test_build_scripts.py
 ```
 
-The supplied binary was built with the same pinned Rust/IDF/GCC versions before
-the Nix addition. See `VALIDATION.md` for the limits of Nix validation here.
-
 ## Flash
+
+Read the migration notes below before writing to flash. On a blank development
+board, select the same board and variant used for the build. For example, with
+a Linux USB serial device and the Docker image built above:
 
 ```sh
 docker run --rm --device /dev/ttyACM0 -v "$PWD":/project -w /project \
-  cits-to-go-rust idf.py -p /dev/ttyACM0 -b 921600 flash
+  -e CITS_BOARD=waveshare-c5-touch-lcd-169 -e CITS_VARIANT=rx-only \
+  cits-to-go-rust ./scripts/flash.sh /dev/ttyACM0
 ```
 
 ### Storage and migration

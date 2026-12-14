@@ -2,11 +2,8 @@
 
 > **2026-09-03 transport/debug note:** The full-link measurements below are the
 > 2026-09-01 baseline and predate the USB/BLE throughput changes and type-6
-> statistics telemetry. Current defaults use 12 BLE output slots. The current
-> workspace passed the build-script regressions plus standalone Kotlin protocol/
-> statistics decode-dispatch checks; a complete Android Gradle build and updated
-> ESP-IDF/Rust firmware link were not possible in this sandbox because their
-> pinned toolchains are unavailable offline. See `../docs/DEBUG_DIAGNOSTICS.md`.
+> statistics telemetry. Current defaults use 12 BLE output slots.
+> See the [firmware statistics](../docs/DEBUG_DIAGNOSTICS.md) and the [later audit](ETSI-AUDIT.md).
 
 ## Completed
 
@@ -22,9 +19,6 @@
   Rust/Embassy, the new platform adapter, NimBLE adapter and private radio adapter.
 - **ESP-IDF image/partition size checks passed.** A merged image was created with
   esptool and its application/partition segments checked against build outputs.
-- At the time of this 2026-09-01 baseline, the original Android and C firmware
-  files were unchanged; later 2026-09-03 transport/debug work modifies Android
-  and the Rust firmware platform adapter as documented above.
 
 Build versions:
 
@@ -125,7 +119,7 @@ No XIAO ESP32-C5 was attached. These checks are not claimed as passed:
    start, during saturated traffic and after reconnects; verify no watchdog reset.
 2. Compare USB and BLE captures with the original firmware/reference receiver,
    including frame bytes, FCS removal, RSSI, channel, timestamps and filtering.
-3. Exercise Android CAM, SREM and arbitrary-frame submission in the intended
+3. Exercise host CAM, SREM and arbitrary-frame submission in the intended
    RF test setup. Verify actual on-air bytes/channel/rate with an independent
    receiver, both sequence flag values, and error/result correlation. HMAC
    submission success does not establish that a frame was received over the air.
