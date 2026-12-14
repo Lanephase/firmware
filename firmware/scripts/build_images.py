@@ -119,10 +119,15 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--board", help="Build one catalog board (default: all)")
     args = parser.parse_args()
     catalog = json.loads((ROOT / "images.json").read_text())
     jobs = plan(catalog, args.version)
     args.out.mkdir(parents=True, exist_ok=True)
+    if args.board:
+        jobs = [job for job in jobs if job["board"]["id"] == args.board]
+        if not jobs:
+            parser.error("Unknown board or missing firmware profile")
     out = args.out.resolve()
     for job in jobs:
         print(f"Building {job['file']}", flush=True)

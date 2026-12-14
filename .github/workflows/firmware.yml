@@ -6,6 +6,8 @@ on:
   merge_group:
   push:
     branches: [main]
+  schedule:
+    - cron: '17 3 * * 1'
   workflow_dispatch:
 
 concurrency:
@@ -21,28 +23,30 @@ jobs:
     timeout-minutes: 5
     outputs:
       build: ${{ steps.paths.outputs.build }}
+      matrix: ${{ steps.paths.outputs.matrix }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
       - id: paths
+        name: Check release versions and select board profiles
         env:
-          BASE: ${{ github.event.pull_request.base.sha }}
-          HEAD: ${{ github.event.pull_request.head.sha }}
-        run: python3 scripts/ci/firmware_paths.py "$BASE" "$HEAD" >> "$GITHUB_OUTPUT"
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+        run: python3 scripts/ci/firmware_paths.py "$GITHUB_EVENT_NAME" "$BASE" >> "$GITHUB_OUTPUT"
       - name: Check squash commit message
         if: github.event_name == 'pull_request'
         env:
           TITLE: ${{ github.event.pull_request.title }}
           BODY: ${{ github.event.pull_request.body }}
+          PR_AUTHOR_ID: ${{ github.event.pull_request.user.id }}
           CONVENTIONAL_ONLY: "1"
         run: printf '%s\n\n%s\n' "$TITLE" "$BODY" | sh scripts/hooks/check-commit-message.sh /dev/stdin
+      - run: python3 -m unittest discover -s scripts/ci
       - run: npm exec --yes --package=lefthook@2.2.2 -- lefthook validate
 
   dependency-policy:
     needs: classify
-    if: needs.classify.outputs.build == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -53,11 +57,13 @@ jobs:
         with:
           manifest-path: firmware/Cargo.toml
 
-  build:
+  host:
     needs: classify
-    if: needs.classify.outputs.build == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 12
+    defaults:
+      run:
+        working-directory: firmware
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,53 +71,43 @@ jobs:
       - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
           tool: cargo-llvm-cov@0.9.2
-      - name: Check host Rust coverage
-        working-directory: firmware
+      - name: Run script and native host tests
+        run: |
+          python3 -m unittest discover -s tests
+          cargo fmt --check
+          cargo clippy --locked --all-targets --features firmware -- -D warnings
+          cargo test --locked --features firmware
+      - name: Require 80% Rust line coverage
         run: |
           rustup component add llvm-tools-preview
-          cargo llvm-cov --locked --features firmware --fail-under-lines 45
+          cargo llvm-cov --locked --features firmware --fail-under-lines 80
+
+  build:
+    needs: classify
+    if: needs.classify.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.classify.outputs.matrix) }}
+    name: ${{ matrix.board }} / ${{ matrix.profile }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Build the pinned ESP-IDF environment
         run: docker build --tag lanephase-firmware-ci firmware
-      - name: Verify scripts and build every board image
+      - name: Verify the selected image
+        env:
+          CITS_BOARD: ${{ matrix.board }}
+          PROFILE: ${{ matrix.profile }}
         run: |
-          docker run --rm -v "$GITHUB_WORKSPACE/firmware:/project" lanephase-firmware-ci bash -euc '
-              python3 -m unittest discover -s tests
-              cargo test --locked --features firmware
-              cargo fmt --check
-              cargo clippy --locked --all-targets --features firmware -- -D warnings
-              version=$(python3 -c "import tomllib; print(tomllib.load(open(\"Cargo.toml\", \"rb\"))[\"package\"][\"version\"])")
-              python3 scripts/build_images.py --version "$version" --out /tmp/firmware-images
-              umask 077
-              keys=$(mktemp -d)
-              openssl genpkey -algorithm Ed25519 -out "$keys/test.pem"
-              openssl pkey -in "$keys/test.pem" -pubout -out "$keys/test.pub"
-              boards=()
-              for profile in boards/*.defaults; do
-                id=$(basename "$profile" .defaults)
-                boards+=(--board "$id")
-              done
-              python3 scripts/release_index.py package --source /tmp/firmware-images --out /tmp/index-test \
-                --private "$keys/test.pem" --public "$keys/test.pub" "${boards[@]}"
-            '
-      - name: Verify the production OTA signing path
-        run: |
-          docker run --rm -e CITS_BOARD=waveshare-c5-touch-lcd-169 -e CITS_VARIANT=production -v "$GITHUB_WORKSPACE/firmware:/project" lanephase-firmware-ci bash -euc '
-              scripts/build.sh
-              umask 077
-              keys=$(mktemp -d)
-              openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$keys/private.pem"
-              openssl pkey -in "$keys/private.pem" -pubout -out "$keys/public.pem"
-              python3 scripts/sign_ota.py --private-key "$keys/private.pem" --public-key "$keys/public.pem" build-waveshare-c5-touch-lcd-169+production/cits-to-go-firmware-rs.bin "$keys/signed.bin"
-              printf "\001" | dd of="$keys/signed.bin" bs=1 seek=0 conv=notrunc status=none
-              if espsecure verify-signature --version 2 --keyfile "$keys/public.pem" "$keys/signed.bin"; then
-                echo "Modified OTA image unexpectedly passed verification" >&2
-                exit 1
-              fi
-            '
+          docker run --rm -e CITS_BOARD -v "$GITHUB_WORKSPACE/firmware:/project" \
+            lanephase-firmware-ci bash scripts/ci_build.sh "$PROFILE"
 
   ci-success:
     name: CI Success
-    needs: [classify, dependency-policy, build]
+    needs: [classify, dependency-policy, host, build]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -119,11 +115,12 @@ jobs:
       CLASSIFY: ${{ needs.classify.result }}
       BUILD_REQUIRED: ${{ needs.classify.outputs.build }}
       DEPENDENCIES: ${{ needs.dependency-policy.result }}
+      HOST: ${{ needs.host.result }}
       BUILD: ${{ needs.build.result }}
     steps:
       - run: |
-          test "$CLASSIFY" = success
-          case "$BUILD_REQUIRED:$DEPENDENCIES:$BUILD" in
-            true:success:success|false:skipped:skipped) ;;
+          test "$CLASSIFY:$DEPENDENCIES:$HOST" = success:success:success
+          case "$BUILD_REQUIRED:$BUILD" in
+            true:success|false:skipped) ;;
             *) exit 1 ;;
           esac
