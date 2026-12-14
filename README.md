@@ -115,9 +115,10 @@ environment. Laboratory credentials require authenticated passkey pairing.
   240 × 280 display.
 - **Storage.** BLE bonds, owner data and the encrypted lab vault share one
   NVS partition. Lab writes check the remaining capacity before replacing a record.
-- **Updates.** The [open-ota profile](docs/FIRMWARE_RELEASE_PLAN.md#owner-flashable-boards)
+- **Updates.** The [Lanephase Community profile](docs/FIRMWARE_RELEASE_PLAN.md#owner-flashable-boards)
   supports signed updates over BLE and USB after one signed USB installation.
-  The [factory profile](firmware/PRODUCTION.md) also enforces Secure Boot.
+  The [Lanephase Production profile](firmware/PRODUCTION.md) also enforces Secure Boot.
+  Both share one signed release index and use [separate RSA signers](docs/FIRMWARE_RELEASE_PLAN.md#signing-identities).
   Both support rollback. Development builds cannot install OTA images. Firmware release publication is gated on
   [hardware acceptance](docs/FIRMWARE_RELEASE_PLAN.md).
 - **Laboratory use.** The private certificate self-test checks key possession.

@@ -8,6 +8,8 @@ import re
 import subprocess
 import struct
 
+import profile_signing
+
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = "firmware-index.json"
 SIG = INDEX + ".sig"
@@ -85,6 +87,17 @@ def asset(name):
     return name
 
 
+def official_index_key(path):
+    pinned = ROOT / "index-public.pem"
+    if path == pinned:
+        return True
+
+    def der(key):
+        return subprocess.check_output(["openssl", "pkey", "-pubin", "-in", key, "-outform", "DER"])
+
+    return der(path) == der(pinned)
+
+
 def verify(folder, public, tag):
     subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", public,
                     "-in", folder / INDEX, "-sigfile", folder / SIG], check=True)
@@ -101,6 +114,8 @@ def verify(folder, public, tag):
             raise ValueError("Duplicate image")
         expected.add(name)
         validate(image, (folder / name).read_bytes(), tag[1:])
+    if official_index_key(public):
+        verify_signers(index, folder)
     for board in ids:
         modes = {i["mode"]: i for i in index["images"] if i["board"] == board}
         if len(modes) != sum(i["board"] == board for i in index["images"]):
@@ -113,6 +128,13 @@ def verify(folder, public, tag):
                 raise ValueError("Open OTA and initial installation differ")
     if any(p.is_symlink() for p in folder.iterdir()) or {p.name for p in folder.iterdir()} != expected:
         raise ValueError("Unexpected files in release directory")
+
+
+def verify_signers(index, folder):
+    for image in index["images"]:
+        for profile, mode in profile_signing.PROFILES.items():
+            if image["mode"] == mode:
+                profile_signing.verify_app(profile, folder / image["file"])
 
 
 def package(args):
@@ -173,8 +195,13 @@ def package(args):
             images.append(image)
     index = dict(schema=2, tag=tag, boards=boards, images=images)
     (args.out / INDEX).write_bytes(json.dumps(index, sort_keys=True).encode())
-    subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", args.private,
-                    "-in", args.out / INDEX, "-out", args.out / SIG], check=True)
+    if official_index_key(args.public):
+        verify_signers(index, args.out)
+    if args.fnox:
+        (args.out / SIG).write_bytes(profile_signing.sign_index(args.out / INDEX))
+    else:
+        subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", args.private,
+                        "-in", args.out / INDEX, "-out", args.out / SIG], check=True)
     verify(args.out, args.public, tag)
 
 
@@ -184,7 +211,11 @@ if __name__ == "__main__":
     preview = sub.add_parser("preview")
     preview.add_argument("output", type=Path)
     pack = sub.add_parser("package")
-    for key in ["source", "out", "private", "public", "ota", "ota-public"]:
+    signer = pack.add_mutually_exclusive_group(required=True)
+    signer.add_argument("--private", type=Path)
+    signer.add_argument("--fnox", action="store_true", help="Use pinned Lanephase keys on a trusted host")
+    pack.add_argument("--public", type=Path)
+    for key in ["source", "out", "ota", "ota-public"]:
         pack.add_argument("--" + key, type=Path, required=not key.startswith("ota"))
     pack.add_argument("--open-ota", type=Path)
     pack.add_argument("--open-ota-public", type=Path)
@@ -199,6 +230,16 @@ if __name__ == "__main__":
     elif options.action == "verify":
         verify(options.folder, options.public, options.tag)
     else:
+        if options.fnox:
+            if any([options.public, options.open_ota_public, options.ota_public]):
+                cli.error("--fnox uses the repository public keys")
+            options.public = ROOT / "index-public.pem"
+            if options.open_ota:
+                options.open_ota_public = profile_signing.public("community")
+            if options.ota:
+                options.ota_public = profile_signing.public("production")
+        elif not options.public:
+            cli.error("--private requires --public")
         if bool(options.ota) != bool(options.ota_public):
             cli.error("--ota and --ota-public must be supplied together")
         if bool(options.open_ota) != bool(options.open_ota_public):
