@@ -6,7 +6,7 @@ rollback. The build outputs are **unsigned inputs** for an offline signer.
 The development image catalog and serial recovery script exclude this profile.
 
 The production partition table starts at `0x10000` to leave space for the
-secure bootloader. It moves the 24 KiB NVS partition and adds an encrypted NVS
+secure bootloader. It uses the final 128 KiB for shared NVS and adds an encrypted NVS
 key partition. It is intended for blank factory units. An existing development
 unit needs an authorized migration and re-enrollment before using that layout.
 

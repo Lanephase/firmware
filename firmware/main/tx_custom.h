@@ -25,5 +25,6 @@ esp_err_t cits_wifi_80211_tx(
     bool en_sys_seq,
     const cits_wifi_tx_rate_config_t *tx_rate_config,
     wifi_band_t band,
-    wifi_bandwidth_t bandwidth
+    wifi_bandwidth_t bandwidth,
+    int64_t expires_us
 );

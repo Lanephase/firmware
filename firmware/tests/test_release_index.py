@@ -27,8 +27,9 @@ class ReleaseIndex(unittest.TestCase):
             subprocess.run(["openssl", "genpkey", "-algorithm", "Ed25519", "-out", private], check=True)
             subprocess.run(["openssl", "pkey", "-in", private, "-pubout", "-out", public], check=True)
             data = bytearray(0x20100)
-            layout = [(1, 2, 0x9000, 0x6000), (1, 1, 0xf000, 0x1000), (1, 0, 0x10000, 8192),
-                      (0, 16, 0x20000, 0x1f0000), (0, 17, 0x210000, 0x1f0000)]
+            layout = [(1, 1, 0xf000, 0x1000), (1, 0, 0x10000, 8192),
+                      (0, 16, 0x20000, 0x3e0000), (0, 17, 0x400000, 0x3e0000),
+                      (1, 2, 0x7e0000, 0x20000)]
             for i, row in enumerate(layout):
                 struct.pack_into("<HBBII", data, 0x8000 + i*32, 0x50aa, *row)
             data[0x80a0:0x80a2] = b"\xeb\xeb"
@@ -38,6 +39,7 @@ class ReleaseIndex(unittest.TestCase):
             data[0x2000c] = 23
             data[0x20030:0x20035] = b"1.0.0"
             board = release.catalog()[0]["id"]
+            data[0x20035:0x20042] = b"@" + hashlib.sha256(board.encode()).hexdigest()[:12].encode()
             segments = [dict(offset=o, size=8192 if o == 65536 else 256) for o in release.LIMITS]
             image = dict(board=board, file="receiver.bin", segments=segments, chip="esp32c5",
                          sha256=hashlib.sha256(data).hexdigest(), size=len(data))

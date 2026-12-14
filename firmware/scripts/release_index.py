@@ -12,7 +12,7 @@ ROOT = Path(__file__).resolve().parents[1]
 INDEX = "firmware-index.json"
 SIG = INDEX + ".sig"
 TAG = re.compile(r"v(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)")
-LIMITS = {0x2000: 0x8000, 0x8000: 0x9000, 0x10000: 0x12000, 0x20000: 0x210000}
+LIMITS = {0x2000: 0x8000, 0x8000: 0x9000, 0x10000: 0x12000, 0x20000: None}
 
 
 def catalog():
@@ -25,24 +25,36 @@ def catalog():
     return boards
 
 
+def slot_size(board):
+    sizes = {b["id"]: b["flashMiB"] for b in json.loads((ROOT / "images.json").read_text())["boards"]}
+    capacity = sizes.get(board)
+    if capacity not in (4, 8, 16):
+        raise ValueError("Unsupported board or flash capacity")
+    return (capacity * 1024 * 1024 - 0x40000) // 2
+
+
 def validate(image, data, version):
+    slot = slot_size(image["board"])
+    version += "@" + hashlib.sha256(image["board"].encode()).hexdigest()[:12]
     if (image["chip"] != "esp32c5" or len(data) != image["size"]
             or hashlib.sha256(data).hexdigest() != image["sha256"]):
         raise ValueError("Invalid image digest or target")
     if image["mode"] == "ota":
-        if not 8192 <= len(data) <= 0x1f0000 or len(data) % 4096 or data[-4096:-4094] != b"\xe7\x02":
+        if not 8192 <= len(data) <= slot or len(data) % 4096 or data[-4096:-4094] != b"\xe7\x02":
             raise ValueError("Expected signed OTA image")
-        version += "@" + hashlib.sha256(image["board"].encode()).hexdigest()[:12]
         app = data
     elif image["mode"] == "recovery":
         if [s["offset"] for s in image["segments"]] != list(LIMITS):
             raise ValueError("Unexpected flash offsets")
         for segment in image["segments"]:
             start, size = segment["offset"], segment["size"]
-            if not 0 < size <= min(len(data), LIMITS[start]) - start or (start == 65536 and size != 8192):
+            if not 0 < size <= min(len(data), LIMITS[start] or 0x20000 + slot) - start or (start == 65536 and size != 8192):
                 raise ValueError("Unexpected flash size")
-        layout = [(1, 2, 0x9000, 0x6000), (1, 1, 0xf000, 0x1000), (1, 0, 0x10000, 8192),
-                  (0, 16, 0x20000, 0x1f0000), (0, 17, 0x210000, 0x1f0000)]
+        layout = [(1, 1, 0xf000, 0x1000), (1, 0, 0x10000, 8192),
+                  (0, 16, 0x20000, slot), (0, 17, 0x20000 + slot, slot),
+                  (1, 2, 0x20000 + 2 * slot, 0x20000)]
+        if len(data) > 0x20000 + slot:
+            raise ValueError("Recovery image exceeds first application slot")
         if (image["segments"][0]["size"] < 24 or image["segments"][1]["size"] < 192
                 or image["segments"][3]["size"] < 80
                 or data[0x2000] != 233 or data[0x200c:0x200e] != b"\x17\0"

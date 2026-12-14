@@ -68,6 +68,43 @@ static bool is_update_for_board(const esp_app_desc_t *running, const esp_app_des
     return false;
 }
 
+/* Read-only discovery. Never return the staged identity before reboot. */
+uint8_t cits_platform_identity(uint8_t version[32])
+{
+    esp_app_desc_t running;
+    memset(version, 0, 32);
+    const esp_partition_t *partition = esp_ota_get_running_partition();
+    if (!partition || esp_ota_get_partition_description(partition, &running) != ESP_OK) return 0;
+    const char *end = memchr(running.version, 0, 32);
+    if (!end) return 0;
+    memcpy(version, running.version, (size_t)(end - running.version));
+    uint16_t numbers[3];
+    const char *board;
+    if (!read_identity(running.version, numbers, &board)) return 0;
+/* Profile 1 is reserved for the separate signed-open OTA implementation.
+ * Returning a board hash on a lab build must never grant update authority. */
+#if CONFIG_SECURE_BOOT
+    return esp_secure_boot_enabled() ? 2 : 0;
+#else
+    return 0;
+#endif
+}
+
+#if CONFIG_SECURE_BOOT || CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+/* Production credentials require a separately qualified security module. */
+uint8_t cits_lab_credentials(uint32_t epoch,uint8_t op,const uint8_t *data,size_t length,uint8_t *out)
+{
+    (void)epoch; (void)op; (void)data; (void)length; (void)out;
+    return 8;
+}
+#endif
+
+/* Called only on the Embassy executor, like the update state machine. */
+bool cits_update_pending(void)
+{
+    return update.active || update.staged;
+}
+
 void cits_update_expire(void)
 {
     if (update.active &&
@@ -78,6 +115,9 @@ void cits_update_expire(void)
 int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
                             uint32_t value, const uint8_t *data, size_t length)
 {
+#if !CONFIG_SECURE_BOOT
+    return ESP_ERR_NOT_SUPPORTED;
+#endif
     if (!esp_secure_boot_enabled()) return ESP_ERR_NOT_SUPPORTED;
 
     cits_update_expire();

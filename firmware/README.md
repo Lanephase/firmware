@@ -1,9 +1,4 @@
-# CITS-to-go — Rust / Embassy firmware
-
-New implementation for the **Seeed Studio XIAO ESP32-C5**, alongside the original
-`../firmware`. The existing CTG1 capture/transmit framing remains compatible; this
-version additionally emits the optional type-6 firmware statistics record consumed
-by the Android Debug page.
+# Lanephase firmware development guide
 
 The packet pipeline, framing, parsers, buffer ownership and application scheduling
 are Rust. Embassy runs five kinds of task: capture forwarding, USB input, BLE
@@ -80,7 +75,7 @@ nix run .#flash -- /dev/ttyACM0
 
 `cits-build` runs the host checks and builds/merges the complete firmware.
 `cits-flash` builds as needed and uses IDF's separate flash segments, preserving
-NVS/BLE bonds. It does not flash the merged image. Select your actual serial
+NVS/BLE bonds on an unchanged layout. It does not flash the merged image. Select your actual serial
 port and make sure your account can access it (usually the `dialout` or `uucp`
 group on Linux). If automatic reset fails, enter the board's ROM download mode
 using BOOT/RESET and retry. Close serial monitors before flashing.
@@ -136,33 +131,41 @@ For script regression checks (no hardware required):
 python3 -m unittest discover -s tests -p test_build_scripts.py
 ```
 
-The supplied binary was built with the same pinned Rust/IDF/GCC versions before
-the Nix addition. See `VALIDATION.md` for the limits of Nix validation here.
-
 ## Flash
+
+Read the migration notes below before writing to flash. On a blank development
+board, select the same board and variant used for the build. For example, with
+a Linux USB serial device and the Docker image built above:
 
 ```sh
 docker run --rm --device /dev/ttyACM0 -v "$PWD":/project -w /project \
-  cits-to-go-rust idf.py -p /dev/ttyACM0 -b 921600 flash
+  -e CITS_BOARD=waveshare-c5-touch-lcd-169 -e CITS_VARIANT=rx-only \
+  cits-to-go-rust ./scripts/flash.sh /dev/ttyACM0
 ```
 
-Or use the merged image with the Android flasher / ESP-IDF's esptool:
+### Storage and migration
 
-```sh
-esptool --chip esp32c5 --port /dev/ttyACM0 --baud 921600 \
-  write-flash 0x0 dist/cits-to-go-firmware-rs.bin
-```
+The board profile selects a table for 4, 8 or 16 MiB. The first application
+starts at `0x20000`. The second starts halfway through flash. Both slots have
+the same size. The final 128 KiB form one shared NVS partition. Factory
+profiles additionally provision a separate encrypted NVS key partition.
 
-`idf.py flash` writes the separate bootloader, partition table, OTA data and first
-application slot while preserving NVS owner bonds. When migrating from the
-single-app layout, use this full segmented flash because the first app now
-starts at `0x20000`. Writing the **merged image at 0x0** writes padding over
-NVS and clears existing bonds. Fatal NVS initialization errors retain the
-erase-and-reinitialize recovery behavior.
+**Migrating from the legacy 24 KiB layout requires offline reprovisioning.**
+An OTA image cannot move NVS or update the table. The new NVS range overlaps
+the previous second slot on 4 MiB boards. Back up recoverable settings and plan
+for re-enrollment before changing layouts. Never apply the new partition table
+alone to a running unit. A full reset loses bonds and private laboratory keys.
+Use a fresh build directory after changing flash profiles. Once the layout is
+installed, segmented application updates leave NVS in place.
 
-The flash layout has two 1,984 KiB application slots, `ota_0` and `ota_1`, plus
-8 KiB of OTA boot metadata. It fits boards with 4 MiB of flash and preserves
-the original 24 KiB NVS and PHY offsets. With empty OTA metadata, the
+The BLE owner, NimBLE bonds, system data, OTA state and `lp_test` share NVS.
+The encrypted lab vault is a single 309-byte blob capped at 512 bytes.
+Before creating or replacing it, the firmware checks `nvs_get_stats` and
+budgets the full replacement plus 512 available entries (16 KiB raw).
+This admission check limits the lab writer. Other system writers share the
+remaining space. Deletion remains possible under storage pressure.
+
+With empty OTA metadata, the
 bootloader selects `ota_0`. OTA transfer requires a separate update client.
 Provisioned production devices support signed application updates over BLE
 and USB. See the [production security and recovery guide](PRODUCTION.md) for
@@ -175,7 +178,7 @@ Use these builds in a controlled environment. The headless receiver uses LE
 Secure Connections Just Works. Production builds disable the automatic window
 and require explicit USB enrollment.
 
-NimBLE stores the bonds in the 24 KiB NVS partition. An independent owner
+NimBLE stores the bonds in the 128 KiB NVS partition. An independent owner
 record controls access and is committed before an old bond is removed.
 An NVS initialization failure preserves flash contents and stops the application.
 Use the [production security and recovery guide](PRODUCTION.md) for the factory
@@ -188,8 +191,7 @@ layout and provisioning prerequisites.
 top of `sdkconfig.defaults`. Select a board for both building and flashing with
 `CITS_BOARD` (default `xiao-esp32c5`). Each board and variant has a separate
 build directory and sdkconfig. Use a distinct path for each profile when
-overriding `CITS_BUILD_DIR`. The current boards share the 4 MiB-compatible
-OTA layout and preserve the same 24 KiB NVS region.
+overriding `CITS_BUILD_DIR`. The board catalog selects the matching OTA layout.
 
 | `CITS_BOARD` | Board | Differences | Status |
 |---|---|---|---|
@@ -240,6 +242,25 @@ plus a `firmwares` entry in `images.json`; build it locally with
 `CITS_VARIANT=<name>`. `scripts/build_images.py --version X --out DIR` builds
 every image and writes `firmware-manifest.json` (used by the release script).
 
+## Lab limits and discovery
+
+See the [ETSI audit](ETSI-AUDIT.md) for missing DCC, trust and RF evidence.
+The optional `CITS_VARIANT=rx-only` profile omits the private C-ITS TX adapter
+and rejects requests on both transports. Use an isolated build directory and
+verify `CONFIG_CITS_RX_ONLY=y`. The setting is independent of Secure Boot.
+
+CTG1 v1 type 9 is a 12-byte read-only query with the request ID at offset 8.
+Type 10 returns a 48-byte header with the same ID, an OTA profile byte at
+offset 12, three reserved zeros and a 32-byte zero-padded ASCII descriptor
+of the running image. Board-aware builds use `version@boardDigest`. Profile
+0 has OTA disabled. Profile 2 requires provisioned hardware Secure Boot.
+The descriptor does not attest physical board identity.
+
+The bridge limits local TX residence to one second from the first accepted
+fragment, including waits before driver handoff. Stale jobs return
+`ESP_ERR_TIMEOUT`. Active or staged updates and in-flight TX requests are
+mutually exclusive. This local backpressure does not implement DCC.
+
 ## Feature parity
 
 | Existing feature | Rust implementation |
@@ -250,14 +271,13 @@ every image and writes `firmware-manifest.json` (used by the release script).
 | RSSI, receive state/type, timestamp, sequence | Same CTG1 type 1 header and CRC-32/IEEE |
 | USB Serial/JTAG stream | IDF interrupt-backed RX, dedicated bounded output worker |
 | BLE UART service | Same service/RX/TX UUIDs and `CITS-to-go` name |
-| BLE MTU / fast interval | MTU 517, 7.5–15 ms requested interval, Android controls PHY request |
+| BLE MTU / fast interval | MTU 517, 7.5–15 ms requested interval, client controls PHY request |
 | BLE owner enrollment | One-shot 30-second window on an unpaired boot or on USB request; USB types 4/5 and response unchanged |
 | Persistent owner bond | NimBLE Secure Connections, encrypted RX, encrypted/bonded notifications |
 | Replacement owner / stale-key recovery | Existing owner replaced after successful pairing; explicit enrollment needed |
 | Raw TX over either transport | Same type 2 request, fixed pool, 12 Mbit/s / 11a / BW20 radio adapter |
 | Correlated TX results and echo | Type 3 to the requester only, full echo by default |
 | Configurable LED pulse | GPIO27, active low, 35 ms by default, one-shot hardware timer service |
-| Android CAM / SREM / arbitrary packet support | Payload bytes pass through unchanged; generation stays in Android |
 
 ### TX request and reply contract (CTG1 v1, little endian)
 
@@ -337,7 +357,7 @@ been measured on hardware.
 All storage is finite. Sustained overload can still drop capture frames and
 control responses (including write-without-response BLE input). Every parsed
 request produces a result or admission error, but delivery over a disconnected
-or saturated transport is not guaranteed. Android should retain its request
+or saturated transport is not guaranteed. Clients should retain its request
 timeout/retry policy. Debugger-visible counters include `CITS_RX_NO_BUFFER`,
 `CITS_RX_TOO_LARGE`, `CITS_BLE_INPUT_DROPS`, `CITS_OUTPUT_DROPS`,
 `CITS_USB_OUTPUT_DROPS`, `CITS_BLE_OUTPUT_DROPS` and the platform
@@ -352,8 +372,7 @@ is unused: reads now wait indefinitely for driver input.
 
 CMake passes the generated sdkconfig to `build.rs`; Rust buffer bounds and C
 bounds come from the same configuration. Standalone host tests use defaults.
-The Android encoder currently caps TX at 2352 bytes; raising the firmware limit
-alone does not raise that Android cap.
+The host encoder must respect the configured packet limit.
 
 Default application buffer/task storage is now about 87 KiB: 8 capture slots,
 4 TX slots, two 4-slot input pools, a 16 KiB Embassy task arena, 4 USB output
@@ -362,7 +381,7 @@ static BLE burst buffering for fewer short-stall drops; increase
 queue depths only after checking the memory map and minimum runtime free heap.
 The NimBLE MSYS-2 pool uses 24 blocks. Driver buffers, task stacks, the Bluetooth /
 Wi-Fi heaps, and IDF static data need additional memory. The IDF main-task stack
-is 8 KiB. CMake selects a 32 KiB task arena when packet capacity exceeds 2352
+is 12 KiB. CMake selects a 32 KiB task arena when packet capacity exceeds 2352
 bytes; the normal task layouts are checked by a host test. Larger pool/packet
 settings consume more SRAM and must be checked against the linked map and
 runtime free heap.
@@ -376,9 +395,57 @@ including independent wire-format/CRC expectations, maximum frame sizes,
 every two-chunk split of a maximum TX request, malformed inputs, enrollment
 routing and concurrent pool reuse.
 
-No new over-the-air packet generator is introduced here; CAM and SREM generators
-and their JVM/PCAP/Wireshark tests remain in the unchanged Android project.
-
 ## 1 Hz diagnostic statistics
 
 The firmware emits CTG1 type 6 once per second as a control/diagnostic record. It reports eligible Wi-Fi RX and accepted-capture rates, USB/BLE capture-output rates, transport byte/notification rates, queue occupancy, cumulative drop/error counters, and current BLE MTU/connection/PHY parameters. The periodic ESP timer only wakes an Embassy task; framing and transport submission remain outside the timer callback. See `../docs/DEBUG_DIAGNOSTICS.md` for the wire layout and counter interpretation.
+
+## Developer lab identity (0.8.0)
+
+This optional local self-test is available on developer builds, including RX-only.
+Production and signed-update profiles exclude the implementation. A bonded owner
+with authenticated passkey pairing and notifications enabled is required for all
+operations except status. Headless Just Works enrollment cannot provision keys.
+Use only trusted development firmware and a controlled Bluetooth environment.
+
+The receiver generates two independent P-256 keys with PSA Crypto. A single
+AES-256-GCM envelope in NVS namespace `lp_test`, key `vault1`, holds the private
+scalars, pinned test authority public key and test records. Each save uses a fresh
+random 96-bit nonce. The owner app supplies a per-receiver wrapping key over the
+encrypted BLE session for each protected operation. The signing keys have no
+private export command. Software protection assumes trusted firmware and RAM.
+A modified firmware could capture the wrapping key. There is no hardware
+attestation, secure deletion guarantee, trusted UTC source or rollback counter.
+The device does not program eFuses. OTA keys and BLE bonds are separate.
+
+CTG1 request type 11 and reply type 12 use a 16-byte header. Bytes 8–11
+hold the little-endian transaction ID. Bytes 12–15 hold the operation,
+version 1, status (zero in requests) and zero. The normal CRC and COBS apply.
+USB rejects these requests. A reply always has a 196-byte body. Failed
+operations zero it. Success starts with bit flags for presence, authenticated
+owner, Secure Boot, flash encryption and issued records (after unlock).
+The remaining bytes are public output with zero padding.
+
+| Op | Request after header | Output after flags |
+| --- | --- | --- |
+| 0 Status | empty | empty |
+| 1 Create | wrapping key + authority public key | public keys |
+| 2 Read | wrapping key | public keys |
+| 3 Install | wrapping key + records + owner time | public keys |
+| 4 Prove | wrapping key + owner time + 32 random bytes | two raw 64-byte signatures |
+| 5 Certificates | wrapping key | records |
+| 6 Remove | wrapping key | empty |
+| 7 Rotate ticket | wrapping key | public keys, records invalidated |
+
+Public keys are X9.63 uncompressed points in device, ticket, authority order.
+Times are little-endian UInt64 Unix seconds. Records comprise issue time,
+enrollment expiry (up to 30 days), ticket expiry (up to 24 hours) and two raw
+P-256 signatures. The private Lanephase-Lab-v1 domain separates enrollment,
+ticket and possession checks. Only fixed transcripts can be signed. No ETSI
+certificate, traffic signing, authorization service or general signer is exposed.
+
+After an interrupted create or rotation, reconnect and inspect the state before
+issuing certificates. Never retry a mutation automatically. Remove the lab
+identity with the original Apple device before changing owners. A lost wrapping
+key cannot be recovered from exported JSON. Recovery then requires a controlled
+physical reset of lab storage. Erasing all NVS also removes unrelated settings
+and bonds. No such erase occurs automatically.

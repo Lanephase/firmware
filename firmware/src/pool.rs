@@ -27,6 +27,12 @@ impl<T, const N: usize> Pool<T, N> {
     pub const fn new(slots: [Slot<T>; N]) -> Self {
         Self { slots }
     }
+    /// Snapshot only. TX lease ownership changes on the single executor.
+    pub fn has_leases(&self) -> bool {
+        self.slots
+            .iter()
+            .any(|slot| slot.used.load(Ordering::Acquire))
+    }
     pub fn try_acquire(&'static self) -> Option<Lease<T>> {
         for slot in &self.slots {
             if slot
@@ -73,13 +79,16 @@ mod tests {
     #[test]
     fn exhaustion_and_reuse_preserve_exclusive_ownership() {
         static POOL: Pool<u32, 2> = Pool::new([const { Slot::new(0) }; 2]);
+        assert!(!POOL.has_leases());
         let mut a = POOL.try_acquire().unwrap();
+        assert!(POOL.has_leases());
         let b = POOL.try_acquire().unwrap();
         *a = 42;
         assert!(POOL.try_acquire().is_none());
         drop(a);
         assert_eq!(*POOL.try_acquire().unwrap(), 42);
         drop(b);
+        assert!(!POOL.has_leases());
     }
     #[test]
     fn concurrent_leases_never_alias() {

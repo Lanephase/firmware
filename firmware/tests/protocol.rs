@@ -77,10 +77,18 @@ fn request_survives_every_fragment_boundary() {
                 if let Some(r) = d.push(b) {
                     assert_eq!(
                         parse_record(r, true),
-                        Request::Transmit {
-                            id: 0x78563412,
-                            flags: 1,
-                            packet: &packet
+                        if cits_to_go_firmware::config::RX_ONLY {
+                            Request::Reject {
+                                id: 0x78563412,
+                                status: NOT_SUPPORTED,
+                                len: packet.len() as u16,
+                            }
+                        } else {
+                            Request::Transmit {
+                                id: 0x78563412,
+                                flags: 1,
+                                packet: &packet,
+                            }
                         }
                     );
                     count += 1;
@@ -351,6 +359,17 @@ fn compact_result_is_per_request_and_keeps_correlation_and_length() {
         let mut request = tx_raw(u32::MAX, &packet);
         request[14..16].copy_from_slice(&flags.to_le_bytes());
         let raw = decode(&frame(request));
+        if cits_to_go_firmware::config::RX_ONLY {
+            assert_eq!(
+                parse_record(&raw, false),
+                Request::Reject {
+                    id: u32::MAX,
+                    status: NOT_SUPPORTED,
+                    len: MAX_PACKET as u16
+                }
+            );
+            continue;
+        }
         let Request::Transmit {
             id,
             flags: parsed,
@@ -380,7 +399,15 @@ fn compact_result_is_per_request_and_keeps_correlation_and_length() {
 #[test]
 fn compact_result_preserves_errors_and_rejects_truncation() {
     let mut out = [0; 26];
-    for status in [NO_MEM, INVALID_SIZE, INVALID_CRC, -1] {
+    for status in [
+        NO_MEM,
+        INVALID_SIZE,
+        INVALID_CRC,
+        INVALID_STATE,
+        NOT_SUPPORTED,
+        TIMEOUT,
+        -1,
+    ] {
         let n = encode_tx_result(&mut out, 1, status, 999, &[], TX_COMPACT_RESULT).unwrap();
         let mut legacy = [0; 26];
         assert_eq!(encode_result(&mut legacy, 1, status, 999, &[]), Ok(n));
@@ -399,4 +426,94 @@ fn full_ota_chunk_survives_small_capture_profiles() {
     raw.extend([0xff; 1024]);
     let record = decode(&frame(raw));
     assert!(matches!(parse_record(&record,false), Request::Update{data,..} if data.len()==1024));
+}
+
+#[test]
+fn discovery_is_read_only_correlated_and_strict() {
+    let raw = b"CTG1\x01\x09\x0c\x00\x78\x56\x34\x12";
+    let mut query = decode(&frame(raw.to_vec()));
+    for usb in [true, false] {
+        assert_eq!(
+            parse_record(&query, usb),
+            Request::Identity { id: 0x12345678 }
+        );
+        let mut extra = raw.to_vec();
+        extra.push(0);
+        assert_eq!(parse_record(&decode(&frame(extra)), usb), Request::Ignore);
+        let mut bad = raw.to_vec();
+        bad[6] = 11;
+        assert_eq!(parse_record(&decode(&frame(bad)), usb), Request::Ignore);
+    }
+    query[8] ^= 1;
+    assert_eq!(parse_record(&query, false), Request::Ignore);
+    let mut version = [0; 32];
+    version[..18].copy_from_slice(b"0.9.0@abcdef012345");
+    let mut out = [0; 64];
+    let len = encode_identity(&mut out, 0x12345678, 1, &version).unwrap();
+    let mut expected = b"CTG1\x01\x0a\x30\x00\x78\x56\x34\x12\x01\0\0\0".to_vec();
+    expected.extend(version);
+    assert_eq!(&out[..len], frame(expected));
+    assert!(encode_identity(&mut out[..len - 1], 0, 0, &[0; 32]).is_err());
+}
+
+#[test]
+fn receive_only_keeps_queries_but_blocks_radio_requests() {
+    let tx = decode(&frame(tx_raw(13, &[0; 32])));
+    let query = decode(&frame(b"CTG1\x01\x09\x0c\x00\x01\0\0\0".to_vec()));
+    for usb in [true, false] {
+        assert_eq!(parse_record(&query, usb), Request::Identity { id: 1 });
+        if cits_to_go_firmware::config::RX_ONLY {
+            assert_eq!(
+                parse_record(&tx, usb),
+                Request::Reject {
+                    id: 13,
+                    len: 32,
+                    status: NOT_SUPPORTED
+                }
+            );
+        } else {
+            assert!(matches!(
+                parse_record(&tx, usb),
+                Request::Transmit { id: 13, .. }
+            ));
+        }
+    }
+}
+
+#[test]
+fn lab_credentials_are_ble_only_versioned_and_bounded() {
+    for (op, len) in [0, 97, 32, 192, 72, 32, 32, 32].into_iter().enumerate() {
+        let op = op as u8;
+        let mut raw = b"CTG1\x01\x0b\x10\0".to_vec();
+        raw.extend(123u32.to_le_bytes());
+        raw.extend([op, 1, 0, 0]);
+        raw.resize(16 + len, 0x55);
+        let mut valid = decode(&frame(raw.clone()));
+        assert!(
+            matches!(parse_record(&valid,false),Request::Credentials{id:123,op:o,payload} if o==op && payload.len()==len)
+        );
+        assert!(matches!(parse_record(&valid, true), Request::Ignore));
+        valid[8] ^= 1;
+        assert!(matches!(parse_record(&valid, false), Request::Ignore));
+        for (index, value) in [(12, 8), (13, 2), (14, 1), (15, 1)] {
+            let mut bad = raw.clone();
+            bad[index] = value;
+            assert!(matches!(
+                parse_record(&decode(&frame(bad)), false),
+                Request::Ignore
+            ));
+        }
+        raw.push(0);
+        assert!(matches!(
+            parse_record(&decode(&frame(raw)), false),
+            Request::Ignore
+        ));
+        let mut reply = [0; 218];
+        let n = encode_credentials(&mut reply, 123, op, 0, &[42; 196]).unwrap();
+        assert_eq!(n, 218);
+        let decoded = decode(&reply);
+        assert_eq!(&decoded[12..16], &[op, 1, 0, 0]);
+        assert_eq!(&decoded[16..212], &[42; 196]);
+        assert_eq!(&decoded[212..], &bitwise_crc(&decoded[..212]).to_le_bytes());
+    }
 }

@@ -38,6 +38,13 @@ menu "CITS-to-go Configuration"
             ITS-G5 channel center frequency. Common values are 5900 for G5CC,
             5890 for G5SC2, 5880 for G5SC1, 5870 for G5SC3, and 5860 for G5SC4.
 
+    config CITS_RX_ONLY
+        bool "Disable C-ITS radio transmission"
+        default n
+        help
+            Reject raw TX requests on both transports and omit the private
+            radio TX adapter. BLE, USB, capture and OTA remain available.
+
     config CITS_BROADCAST_ONLY
         bool "Capture only broadcast 802.11 frames"
         default y

@@ -6,7 +6,7 @@ qualification the workflow runs in pull-request-only mode.
 
 ## OTA qualification
 
-The signed BLE implementation is locally available at commit `a1d7c88`.
+Signed BLE OTA was integrated in [PR #5](https://github.com/Lanephase/firmware/pull/5).
 The software checks already exercised test-key signing and tamper rejection,
 update state transitions, and all five ESP32-C5 board builds.
 
@@ -19,6 +19,9 @@ candidate commit, then complete these acceptance checks:
   and a downgrade. Verify that other BLE clients cannot initiate an update.
 - Interrupt staging, remove power during an update, and demonstrate rollback
   from an image that fails startup checks. Confirm owner bonds survive.
+- Check that the selected flash size matches the physical board. Verify the
+  shared 128 KiB NVS and both OTA slots after offline migration. Confirm the
+  lab write reserve leaves owner re-enrollment and OTA bookkeeping functional.
 - Qualify each board included in the release. Prepare the application images
   offline, verify signatures and checksums, and validate a prerelease against
   the exact release workflow. Attach only qualified images to GitHub Releases.
