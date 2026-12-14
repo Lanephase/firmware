@@ -5,6 +5,13 @@ if(NOT version_line)
 endif()
 string(REGEX REPLACE "^version = \"(.*)\"$" "\\1" firmware_version "${version_line}")
 include("${CMAKE_CURRENT_SOURCE_DIR}/board_identity.cmake")
+include("${CMAKE_CURRENT_SOURCE_DIR}/storage.cmake")
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 idf_build_set_property(MINIMAL_BUILD ON)
 project(cits-to-go-firmware-rs)
+
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/images.json")
+if(NOT CONFIG_ESPTOOLPY_FLASHSIZE STREQUAL "${cits_flash}MB" OR
+   NOT CONFIG_PARTITION_TABLE_FILENAME STREQUAL "${layout}.csv")
+    message(FATAL_ERROR "Stale sdkconfig or wrong flash layout. Build in a fresh directory.")
+endif()

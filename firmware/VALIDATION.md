@@ -6,8 +6,7 @@
 > workspace passed the build-script regressions plus standalone Kotlin protocol/
 > statistics decode-dispatch checks; a complete Android Gradle build and updated
 > ESP-IDF/Rust firmware link were not possible in this sandbox because their
-> pinned toolchains are unavailable offline. See `../docs/TRANSPORT_PERFORMANCE_REFACTOR.md`
-> and `../docs/DEBUG_DIAGNOSTICS.md`.
+> pinned toolchains are unavailable offline. See `../docs/DEBUG_DIAGNOSTICS.md`.
 
 ## Completed
 

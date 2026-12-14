@@ -1,9 +1,4 @@
-# CITS-to-go — Rust / Embassy firmware
-
-New implementation for the **Seeed Studio XIAO ESP32-C5**, alongside the original
-`../firmware`. The existing CTG1 capture/transmit framing remains compatible; this
-version additionally emits the optional type-6 firmware statistics record consumed
-by the Android Debug page.
+# Lanephase firmware development guide
 
 The packet pipeline, framing, parsers, buffer ownership and application scheduling
 are Rust. Embassy runs five kinds of task: capture forwarding, USB input, BLE
@@ -146,23 +141,29 @@ docker run --rm --device /dev/ttyACM0 -v "$PWD":/project -w /project \
   cits-to-go-rust idf.py -p /dev/ttyACM0 -b 921600 flash
 ```
 
-Or use the merged image with the Android flasher / ESP-IDF's esptool:
+### Storage and migration
 
-```sh
-esptool --chip esp32c5 --port /dev/ttyACM0 --baud 921600 \
-  write-flash 0x0 dist/cits-to-go-firmware-rs.bin
-```
+The board profile selects a table for 4, 8 or 16 MiB. The first application
+starts at `0x20000`. The second starts halfway through flash. Both slots have
+the same size. The final 128 KiB form one shared NVS partition. Factory
+profiles additionally provision a separate encrypted NVS key partition.
 
-`idf.py flash` writes the separate bootloader, partition table, OTA data and first
-application slot while preserving NVS owner bonds. When migrating from the
-single-app layout, use this full segmented flash because the first app now
-starts at `0x20000`. Writing the **merged image at 0x0** writes padding over
-NVS and clears existing bonds. Fatal NVS initialization errors retain the
-erase-and-reinitialize recovery behavior.
+**Migrating from the legacy 24 KiB layout requires offline reprovisioning.**
+An OTA image cannot move NVS or update the table. The new NVS range overlaps
+the previous second slot on 4 MiB boards. Back up recoverable settings and plan
+for re-enrollment before changing layouts. Never apply the new partition table
+alone to a running unit. A full reset loses bonds and private laboratory keys.
+Use a fresh build directory after changing flash profiles. Once the layout is
+installed, segmented application updates leave NVS in place.
 
-The flash layout has two 1,984 KiB application slots, `ota_0` and `ota_1`, plus
-8 KiB of OTA boot metadata. It fits boards with 4 MiB of flash and preserves
-the original 24 KiB NVS and PHY offsets. With empty OTA metadata, the
+The BLE owner, NimBLE bonds, system data, OTA state and `lp_test` share NVS.
+The encrypted lab vault is a single 309-byte blob capped at 512 bytes.
+Before creating or replacing it, the firmware checks `nvs_get_stats` and
+budgets the full replacement plus 512 available entries (16 KiB raw).
+This admission check limits the lab writer. Other system writers share the
+remaining space. Deletion remains possible under storage pressure.
+
+With empty OTA metadata, the
 bootloader selects `ota_0`. OTA transfer requires a separate update client.
 Provisioned production devices support signed application updates over BLE
 and USB. See the [production security and recovery guide](PRODUCTION.md) for
@@ -175,7 +176,7 @@ Use these builds in a controlled environment. The headless receiver uses LE
 Secure Connections Just Works. Production builds disable the automatic window
 and require explicit USB enrollment.
 
-NimBLE stores the bonds in the 24 KiB NVS partition. An independent owner
+NimBLE stores the bonds in the 128 KiB NVS partition. An independent owner
 record controls access and is committed before an old bond is removed.
 An NVS initialization failure preserves flash contents and stops the application.
 Use the [production security and recovery guide](PRODUCTION.md) for the factory
@@ -188,8 +189,7 @@ layout and provisioning prerequisites.
 top of `sdkconfig.defaults`. Select a board for both building and flashing with
 `CITS_BOARD` (default `xiao-esp32c5`). Each board and variant has a separate
 build directory and sdkconfig. Use a distinct path for each profile when
-overriding `CITS_BUILD_DIR`. The current boards share the 4 MiB-compatible
-OTA layout and preserve the same 24 KiB NVS region.
+overriding `CITS_BUILD_DIR`. The board catalog selects the matching OTA layout.
 
 | `CITS_BOARD` | Board | Differences | Status |
 |---|---|---|---|
@@ -269,14 +269,13 @@ mutually exclusive. This local backpressure does not implement DCC.
 | RSSI, receive state/type, timestamp, sequence | Same CTG1 type 1 header and CRC-32/IEEE |
 | USB Serial/JTAG stream | IDF interrupt-backed RX, dedicated bounded output worker |
 | BLE UART service | Same service/RX/TX UUIDs and `CITS-to-go` name |
-| BLE MTU / fast interval | MTU 517, 7.5–15 ms requested interval, Android controls PHY request |
+| BLE MTU / fast interval | MTU 517, 7.5–15 ms requested interval, client controls PHY request |
 | BLE owner enrollment | One-shot 30-second window on an unpaired boot or on USB request; USB types 4/5 and response unchanged |
 | Persistent owner bond | NimBLE Secure Connections, encrypted RX, encrypted/bonded notifications |
 | Replacement owner / stale-key recovery | Existing owner replaced after successful pairing; explicit enrollment needed |
 | Raw TX over either transport | Same type 2 request, fixed pool, 12 Mbit/s / 11a / BW20 radio adapter |
 | Correlated TX results and echo | Type 3 to the requester only, full echo by default |
 | Configurable LED pulse | GPIO27, active low, 35 ms by default, one-shot hardware timer service |
-| Android CAM / SREM / arbitrary packet support | Payload bytes pass through unchanged; generation stays in Android |
 
 ### TX request and reply contract (CTG1 v1, little endian)
 
@@ -356,7 +355,7 @@ been measured on hardware.
 All storage is finite. Sustained overload can still drop capture frames and
 control responses (including write-without-response BLE input). Every parsed
 request produces a result or admission error, but delivery over a disconnected
-or saturated transport is not guaranteed. Android should retain its request
+or saturated transport is not guaranteed. Clients should retain its request
 timeout/retry policy. Debugger-visible counters include `CITS_RX_NO_BUFFER`,
 `CITS_RX_TOO_LARGE`, `CITS_BLE_INPUT_DROPS`, `CITS_OUTPUT_DROPS`,
 `CITS_USB_OUTPUT_DROPS`, `CITS_BLE_OUTPUT_DROPS` and the platform
@@ -371,8 +370,7 @@ is unused: reads now wait indefinitely for driver input.
 
 CMake passes the generated sdkconfig to `build.rs`; Rust buffer bounds and C
 bounds come from the same configuration. Standalone host tests use defaults.
-The Android encoder currently caps TX at 2352 bytes; raising the firmware limit
-alone does not raise that Android cap.
+The host encoder must respect the configured packet limit.
 
 Default application buffer/task storage is now about 87 KiB: 8 capture slots,
 4 TX slots, two 4-slot input pools, a 16 KiB Embassy task arena, 4 USB output
@@ -381,7 +379,7 @@ static BLE burst buffering for fewer short-stall drops; increase
 queue depths only after checking the memory map and minimum runtime free heap.
 The NimBLE MSYS-2 pool uses 24 blocks. Driver buffers, task stacks, the Bluetooth /
 Wi-Fi heaps, and IDF static data need additional memory. The IDF main-task stack
-is 8 KiB. CMake selects a 32 KiB task arena when packet capacity exceeds 2352
+is 12 KiB. CMake selects a 32 KiB task arena when packet capacity exceeds 2352
 bytes; the normal task layouts are checked by a host test. Larger pool/packet
 settings consume more SRAM and must be checked against the linked map and
 runtime free heap.
@@ -394,9 +392,6 @@ remaining hardware acceptance checks. Tests exercise the actual Rust code,
 including independent wire-format/CRC expectations, maximum frame sizes,
 every two-chunk split of a maximum TX request, malformed inputs, enrollment
 routing and concurrent pool reuse.
-
-No new over-the-air packet generator is introduced here; CAM and SREM generators
-and their JVM/PCAP/Wireshark tests remain in the unchanged Android project.
 
 ## 1 Hz diagnostic statistics
 

@@ -51,7 +51,7 @@ static bool secure;
 static uint32_t epoch = 5;
 static int aborts, selects, signature_status;
 static int64_t now;
-static const esp_partition_t running = { 0x1f0000 }, inactive = { 0x1f0000 };
+static const esp_partition_t running = { 0x1e0000 }, inactive = { 0x1e0000 };
 static esp_app_desc_t installed = { "cits", "0.5.0@a123456789ab", 2 };
 static esp_app_desc_t candidate = { "cits", "0.6.0@a123456789ab", 2 };
 static const uint8_t data[] = { 0xe9, 1, 2 };

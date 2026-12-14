@@ -4,6 +4,7 @@
  * The encrypted NVS record is unlocked only for one command at a time.
  */
 #include "psa/crypto.h"
+#include "nvs_budget.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -29,6 +30,7 @@ typedef struct {
 typedef struct {
     uint8_t nonce[12], ciphertext[sizeof(vault_t) + 16];
 } envelope_t;
+_Static_assert(sizeof(envelope_t) <= LAB_VAULT_LIMIT, "Lab vault exceeds its NVS budget");
 static void scrub(void *data, size_t count) {
     volatile uint8_t *p = data;
     while (count--)
@@ -58,6 +60,12 @@ static int storage_read(envelope_t *record) {
 }
 static int storage_save(const envelope_t *record) {
     nvs_handle_t h;
+    if (record) {
+        nvs_stats_t stats;
+        if (nvs_get_stats(NULL, &stats) != ESP_OK ||
+            !lab_write_fits(stats.available_entries, sizeof(*record)))
+            return STORAGE;
+    }
     if (nvs_open("lp_test", NVS_READWRITE, &h) != ESP_OK)
         return STORAGE;
     esp_err_t error =
