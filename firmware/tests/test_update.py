@@ -45,6 +45,8 @@ RUNNER = """
 extern int32_t cits_update_command(bool, uint32_t, uint8_t, uint32_t,
                                    const uint8_t *, size_t);
 extern void cits_update_expire(void);
+extern bool cits_update_pending(void);
+extern uint8_t cits_platform_identity(uint8_t version[32]);
 static bool secure;
 static uint32_t epoch = 5;
 static int aborts, selects, signature_status;
@@ -88,6 +90,7 @@ static int command(bool usb, uint32_t session, uint8_t operation, uint32_t value
 
 static void stage(void) {
     assert(command(false, epoch, 1, sizeof(data)) == ESP_OK);
+    assert(cits_update_pending());
     assert(command(false, epoch, 2, 1) == ESP_ERR_INVALID_SIZE);
     assert(command(false, epoch, 3, 0) == ESP_ERR_INVALID_SIZE);
     assert(command(false, epoch, 2, 0) == ESP_OK);
@@ -95,7 +98,17 @@ static void stage(void) {
 
 int main(void) {
     assert(command(false, epoch, 1, sizeof(data)) == ESP_ERR_NOT_SUPPORTED);
+    uint8_t version[32];
+    assert(!cits_update_pending());
+    assert(cits_platform_identity(version) == 0);
+    assert(memcmp(version, installed.version, 32) == 0);
     secure = true;
+#if !CONFIG_SECURE_BOOT
+    assert(cits_platform_identity(version) == 0);
+    assert(command(false, epoch, 1, sizeof(data)) == ESP_ERR_NOT_SUPPORTED);
+    return 0;
+#endif
+    assert(cits_platform_identity(version) == 2);
     assert(command(false, epoch - 1, 1, sizeof(data)) == ESP_ERR_INVALID_STATE);
     stage();
     assert(command(true, 0, 4, 0) == ESP_ERR_INVALID_STATE && aborts == 0);
@@ -105,7 +118,7 @@ int main(void) {
     stage();
     now += 30000000LL;
     cits_update_expire();
-    assert(aborts == 2);
+    assert(aborts == 2 && !cits_update_pending());
 
     stage();
     signature_status = ESP_ERR_OTA_VALIDATE_FAILED;
@@ -125,6 +138,11 @@ int main(void) {
     stage();
     assert(command(false, epoch, 3, 0) == ESP_OK && selects == 1);
     assert(command(false, epoch, 1, sizeof(data)) == ESP_ERR_INVALID_STATE);
+    assert(cits_update_pending());
+    assert(cits_platform_identity(version) == 2);
+    assert(memcmp(version, installed.version, 32) == 0);
+    memset(installed.version, 'X', 32);
+    assert(cits_platform_identity(version) == 0 && version[0] == 0);
     return 0;
 }
 """
@@ -145,12 +163,14 @@ class UpdateStateMachine(unittest.TestCase):
             runner = directory / "runner.c"
             runner.write_text(RUNNER)
             check = directory / "check"
-            subprocess.run(
-                ["cc", "-Wall", "-Wextra", "-Werror", "-I", str(directory),
-                 str(ROOT / "main/update.c"), str(runner), "-o", str(check)],
-                check=True,
-            )
-            subprocess.run([str(check)], check=True)
+            for secure in (0, 1):
+                subprocess.run(
+                    ["cc", "-Wall", "-Wextra", "-Werror", "-I", str(directory),
+                     f"-DCONFIG_SECURE_BOOT={secure}", str(ROOT / "main/update.c"),
+                     str(runner), "-o", str(check)],
+                    check=True,
+                )
+                subprocess.run([str(check)], check=True)
 
 
 class BluetoothUpdateReply(unittest.IsolatedAsyncioTestCase):

@@ -47,7 +47,10 @@
 #define CITS_EMIT_USB_DROPPED 0x01u
 #define CITS_EMIT_BLE_DROPPED 0x02u
 static TaskHandle_t executor_task, usb_reader_task, usb_writer_task;
-static QueueHandle_t usb_free, usb_capture, usb_control, radio_queue;
+static QueueHandle_t usb_free, usb_capture, usb_control;
+#if !CONFIG_CITS_RX_ONLY
+static QueueHandle_t radio_queue;
+#endif
 static esp_timer_handle_t stats_timer;
 #if CONFIG_CITS_LED_ENABLED
 static esp_timer_handle_t led_timer;
@@ -59,7 +62,16 @@ static _Atomic uint32_t usb_bytes_total;
 static _Atomic uint32_t usb_capture_packets_total;
 typedef struct { size_t len; bool control; uint8_t bytes[ENCODED_MAX]; } usb_slot_t;
 static usb_slot_t usb_slots[USB_SLOTS];
-typedef struct { const uint8_t *bytes; size_t len; bool seq; bool usb; uint32_t epoch; } radio_job_t;
+#if !CONFIG_CITS_RX_ONLY
+typedef struct {
+    const uint8_t *bytes;
+    size_t len;
+    bool seq;
+    bool usb;
+    uint32_t epoch;
+    int64_t expires_us;
+} radio_job_t;
+#endif
 
 void phy_change_channel(int channel, int arg1, int arg2, int ht_mode);
 void phy_11p_set(int enable, int arg);
@@ -175,6 +187,10 @@ uint32_t cits_platform_emit(const uint8_t *data, size_t len, bool control, bool 
 void cits_platform_stats(cits_platform_stats_t *out) {
     if (out == NULL) return;
     memset(out, 0, sizeof(*out));
+    /* EN 302 663 4.3.2 and TS 102 687 5 require channel measurements.
+     * Capture throughput excludes undecodable traffic and energy-only busy
+     * periods. This adapter has no calibrated CCA busy-time counter. Never
+     * derive CBR, DCC admission or a clear channel from these statistics. */
     out->uptime_ms = (uint32_t)(esp_timer_get_time() / 1000);
     out->usb_bytes_total = atomic_load(&usb_bytes_total);
     out->usb_partial_drops_total = atomic_load(&usb_partial_drops);
@@ -205,6 +221,11 @@ void cits_platform_stats(cits_platform_stats_t *out) {
     if (ble.flags & CITS_BLE_STATS_SECURED) out->flags |= 1u << 3;
 }
 
+#if !CONFIG_CITS_RX_ONLY
+/* TS 103 900 6.1.3 and TS 103 300-3 6.2/6.4 require the host service
+ * to schedule generation and containers. These opaque records contain no
+ * authoritative mobility state. Do not retry, replay or refresh timestamps.
+ * A driver result acknowledges submission only, never on-air delivery. */
 static void radio_worker(void *arg) {
     (void)arg;
     const cits_wifi_tx_rate_config_t rate = {
@@ -214,20 +235,32 @@ static void radio_worker(void *arg) {
     radio_job_t job;
     for (;;) {
         if (xQueueReceive(radio_queue, &job, portMAX_DELAY) == pdTRUE) {
+            if (esp_timer_get_time() >= job.expires_us) {
+                cits_rs_tx_done(ESP_ERR_TIMEOUT);
+                continue;
+            }
             // A queued request must still have a live return path at dispatch.
             if (job.usb ? !usb_serial_jtag_is_connected() : !cits_ble_session_ready(job.epoch)) {
                 cits_rs_tx_done(ESP_ERR_INVALID_STATE);
                 continue;
             }
             esp_err_t status = cits_wifi_80211_tx(WIFI_IF_STA, job.bytes,
-                (int)job.len, job.seq, &rate, WIFI_BAND_5G, WIFI_BW20);
+                (int)job.len, job.seq, &rate, WIFI_BAND_5G, WIFI_BW20, job.expires_us);
             cits_rs_tx_done(status);
         }
     }
 }
-void cits_platform_tx(const uint8_t *bytes, size_t len, bool system_sequence, bool usb, uint32_t epoch) {
-    const radio_job_t job = { bytes, len, system_sequence, usb, epoch };
+#endif
+
+void cits_platform_tx(const uint8_t *bytes, size_t len, bool system_sequence, bool usb,
+                      uint32_t epoch, int64_t expires_us) {
+#if CONFIG_CITS_RX_ONLY
+    (void)bytes; (void)len; (void)system_sequence; (void)usb; (void)epoch; (void)expires_us;
+    cits_rs_tx_done(ESP_ERR_NOT_SUPPORTED);
+#else
+    const radio_job_t job = { bytes, len, system_sequence, usb, epoch, expires_us };
     if (xQueueSend(radio_queue, &job, 0) != pdTRUE) cits_rs_tx_done(ESP_ERR_NO_MEM);
+#endif
 }
 
 static bool ble_rx(const uint8_t *bytes, size_t len) {
@@ -281,6 +314,9 @@ static esp_err_t wifi_start(void) {
     ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous_filter(&filter), TAG, "filter");
     ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous_rx_cb(sniffer), TAG, "callback");
     ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous(true), TAG, "promiscuous");
+    /* EN 302 663 4.2 and 5 require physical measurements. The private
+     * driver controls do not certify bandwidth, spectral mask, sensitivity
+     * or TX power. The configured frequency is a nominal center only. */
     phy_11p_set(1, 0);
     ESP_RETURN_ON_ERROR(esp_wifi_set_channel(140, WIFI_SECOND_CHAN_NONE), TAG, "channel");
     phy_change_channel(CONFIG_CITS_RX_FREQUENCY_MHZ, 1, 0, 0);
@@ -318,12 +354,17 @@ int32_t cits_platform_start(void) {
     usb_free = xQueueCreate(USB_SLOTS, sizeof(uint8_t));
     usb_capture = xQueueCreate(USB_SLOTS, sizeof(uint8_t));
     usb_control = xQueueCreate(USB_SLOTS, sizeof(uint8_t));
+    if (!usb_free || !usb_capture || !usb_control) return ESP_ERR_NO_MEM;
+#if !CONFIG_CITS_RX_ONLY
     radio_queue = xQueueCreate(1, sizeof(radio_job_t));
-    if (!usb_free || !usb_capture || !usb_control || !radio_queue) return ESP_ERR_NO_MEM;
+    if (!radio_queue) return ESP_ERR_NO_MEM;
+#endif
     for (uint8_t i = 0; i < USB_SLOTS; ++i) (void)xQueueSend(usb_free, &i, 0);
     if (xTaskCreate(usb_read_task, "usb-rx", 3072, NULL, 4, &usb_reader_task) != pdPASS ||
-        xTaskCreate(usb_write_task, "usb-tx", 3072, NULL, 3, &usb_writer_task) != pdPASS ||
-        xTaskCreate(radio_worker, "radio-tx", 4096, NULL, 4, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+        xTaskCreate(usb_write_task, "usb-tx", 3072, NULL, 3, &usb_writer_task) != pdPASS) return ESP_ERR_NO_MEM;
+#if !CONFIG_CITS_RX_ONLY
+    if (xTaskCreate(radio_worker, "radio-tx", 4096, NULL, 4, NULL) != pdPASS) return ESP_ERR_NO_MEM;
+#endif
     ESP_RETURN_ON_ERROR(cits_ble_init(ble_rx), TAG, "BLE");
     ESP_RETURN_ON_ERROR(esp_timer_start_periodic(stats_timer, 1000000), TAG, "stats start");
     ESP_RETURN_ON_ERROR(wifi_start(), TAG, "Wi-Fi");

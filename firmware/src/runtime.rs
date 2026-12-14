@@ -24,8 +24,20 @@ unsafe extern "C" {
     fn cits_platform_input_consumed();
     fn cits_platform_emit(data: *const u8, len: usize, control: bool, usb_only: bool) -> u32;
     fn cits_platform_stats(out: *mut PlatformStats);
-    fn cits_platform_tx(data: *const u8, len: usize, system_sequence: bool, usb: bool, epoch: u32);
+    fn esp_timer_get_time() -> i64;
+    fn cits_update_pending() -> bool;
+    fn cits_platform_tx(
+        data: *const u8,
+        len: usize,
+        system_sequence: bool,
+        usb: bool,
+        epoch: u32,
+        expires_us: i64,
+    );
     fn cits_platform_enroll();
+    fn cits_lab_credentials(epoch: u32, op: u8, data: *const u8, length: usize, out: *mut u8)
+        -> u8;
+    fn cits_platform_identity(version: *mut u8) -> u8;
     fn cits_platform_update(
         usb: bool,
         epoch: u32,
@@ -130,7 +142,26 @@ impl Origin {
     }
 }
 
+// This local residence limit starts at the first CTG1 fragment. TS 103 900
+// 6.1.5 and TS 103 300-3 6.4.4 measure generation at the host facilities
+// layer. CTG1 has no originating trigger, position clock or expiry metadata.
+// USB/BLE input and radio queue delay must not be confused with those clocks.
+const MAX_RESIDENCE_US: i64 = 1_000_000;
+#[derive(Default)]
+struct RecordClock(Option<i64>);
+impl RecordClock {
+    fn observe(&mut self, byte: u8, received_us: i64) -> Option<i64> {
+        if byte == 0 {
+            self.0.take().map(|t| t.saturating_add(MAX_RESIDENCE_US))
+        } else {
+            self.0.get_or_insert(received_us);
+            None
+        }
+    }
+}
+
 struct Tx {
+    expires_us: i64,
     origin: Origin,
     id: u32,
     flags: u16,
@@ -140,6 +171,7 @@ struct Tx {
 impl Tx {
     const fn new() -> Self {
         Self {
+            expires_us: 0,
             origin: Origin::Usb,
             id: 0,
             flags: 0,
@@ -149,6 +181,7 @@ impl Tx {
     }
 }
 struct Chunk {
+    received_us: i64,
     len: usize,
     epoch: u32,
     link_epoch: u32,
@@ -158,6 +191,7 @@ impl Chunk {
     const fn new() -> Self {
         Self {
             len: 0,
+            received_us: 0,
             epoch: 0,
             link_epoch: 0,
             bytes: [0; 512],
@@ -286,6 +320,7 @@ unsafe extern "C" fn cits_rs_input(
     let Some(mut chunk) = pool.try_acquire() else {
         return false;
     };
+    chunk.received_us = unsafe { esp_timer_get_time() };
     chunk.len = len;
     chunk.link_epoch = link_epoch;
     chunk.epoch = if usb {
@@ -352,6 +387,7 @@ async fn captures() {
 async fn input(usb: bool) {
     let queue = if usb { &USB_CHUNKS } else { &BLE_CHUNKS };
     let mut decoder = Decoder::new();
+    let mut clock = RecordClock::default();
     let mut epoch = 0;
     let mut link_epoch = 0;
     let mut out = [0; MAX_ENCODED];
@@ -362,6 +398,7 @@ async fn input(usb: bool) {
         // may start at its first byte; lost chunks require resync, see BLE shim.
         if chunk.epoch != epoch || chunk.link_epoch != link_epoch {
             decoder.reset();
+            clock = RecordClock::default();
             epoch = chunk.epoch;
             link_epoch = chunk.link_epoch;
         }
@@ -371,12 +408,19 @@ async fn input(usb: bool) {
             Origin::Ble(link_epoch)
         };
         for &byte in &chunk.bytes[..chunk.len] {
+            let expires = clock.observe(byte, chunk.received_us);
             let Some(decoded) = decoder.push(byte) else {
                 continue;
             };
             match wire::parse_record(decoded, usb) {
                 Request::Transmit { id, flags, packet } => {
-                    if let Some(mut tx) = TX_POOL.try_acquire() {
+                    let expires_us = expires.unwrap_or(0);
+                    if unsafe { cits_update_pending() } {
+                        origin.reject(&mut out, id, wire::INVALID_STATE, packet.len() as u16);
+                    } else if unsafe { esp_timer_get_time() } >= expires_us {
+                        origin.reject(&mut out, id, wire::TIMEOUT, packet.len() as u16);
+                    } else if let Some(mut tx) = TX_POOL.try_acquire() {
+                        tx.expires_us = expires_us;
                         tx.origin = origin;
                         tx.id = id;
                         tx.flags = flags;
@@ -396,6 +440,34 @@ async fn input(usb: bool) {
                     let n = wire::encode_enrollment(&mut out, status).unwrap();
                     let _ = emit(&out[..n], true, true);
                 }
+                Request::Credentials { id, op, payload } => {
+                    let mut body = [0; 196];
+                    let status = if usb || unsafe { cits_update_pending() } || TX_POOL.has_leases()
+                    {
+                        1
+                    } else {
+                        // Synchronous call on the executor. The C boundary checks owner, MITM and epoch.
+                        unsafe {
+                            cits_lab_credentials(
+                                link_epoch,
+                                op,
+                                payload.as_ptr(),
+                                payload.len(),
+                                body.as_mut_ptr(),
+                            )
+                        }
+                    };
+                    decoder.clear_sensitive();
+                    let n = wire::encode_credentials(&mut out, id, op, status, &body)
+                        .expect("bounded credential reply");
+                    origin.reply(&out[..n]);
+                }
+                Request::Identity { id } => {
+                    let mut version = [0; 32];
+                    let profile = unsafe { cits_platform_identity(version.as_mut_ptr()) };
+                    let n = wire::encode_identity(&mut out, id, profile, &version).unwrap();
+                    origin.reply(&out[..n]);
+                }
                 Request::Update {
                     id,
                     operation,
@@ -404,15 +476,21 @@ async fn input(usb: bool) {
                 } => {
                     // Both input tasks share one executor. The IDF updater
                     // binds the flash handle to one transport and session.
-                    let status = unsafe {
-                        cits_platform_update(
-                            usb,
-                            link_epoch,
-                            operation,
-                            value,
-                            data.as_ptr(),
-                            data.len(),
-                        )
+                    // Only these executor tasks change the TX pool. The lease
+                    // remains live through the synchronous driver hand-off.
+                    let status = if operation == 1 && TX_POOL.has_leases() {
+                        wire::INVALID_STATE
+                    } else {
+                        unsafe {
+                            cits_platform_update(
+                                usb,
+                                link_epoch,
+                                operation,
+                                value,
+                                data.as_ptr(),
+                                data.len(),
+                            )
+                        }
                     };
                     let n = wire::encode_update_result(&mut out, id, status).unwrap();
                     origin.reply(&out[..n]);
@@ -532,6 +610,7 @@ async fn transmit() {
                 tx.flags & wire::TX_SYSTEM_SEQUENCE != 0,
                 usb,
                 epoch,
+                tx.expires_us,
             )
         };
         let status = TX_DONE.wait().await;
@@ -593,6 +672,18 @@ pub extern "C" fn cits_rs_task_storage_bytes() -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn record_deadline_is_not_extended_by_fragmentation() {
+        let mut clock = super::RecordClock::default();
+        assert_eq!(clock.observe(0, 10), None);
+        assert_eq!(clock.observe(1, 21), None);
+        assert_eq!(clock.observe(1, 999_999), None);
+        assert_eq!(clock.observe(0, 1_000_025), Some(1_000_021));
+        assert_eq!(clock.observe(0, 1_000_026), None);
+        clock.observe(2, 1_000_027);
+        assert_eq!(clock.observe(0, 1_000_027), Some(2_000_027));
+    }
+
     #[test]
     fn configured_task_arena_has_enough_space() {
         let capacity = if super::MAX_PACKET <= 2352 {

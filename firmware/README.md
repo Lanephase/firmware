@@ -240,6 +240,25 @@ plus a `firmwares` entry in `images.json`; build it locally with
 `CITS_VARIANT=<name>`. `scripts/build_images.py --version X --out DIR` builds
 every image and writes `firmware-manifest.json` (used by the release script).
 
+## Lab limits and discovery
+
+See the [ETSI audit](ETSI-AUDIT.md) for missing DCC, trust and RF evidence.
+The optional `CITS_VARIANT=rx-only` profile omits the private C-ITS TX adapter
+and rejects requests on both transports. Use an isolated build directory and
+verify `CONFIG_CITS_RX_ONLY=y`. The setting is independent of Secure Boot.
+
+CTG1 v1 type 9 is a 12-byte read-only query with the request ID at offset 8.
+Type 10 returns a 48-byte header with the same ID, an OTA profile byte at
+offset 12, three reserved zeros and a 32-byte zero-padded ASCII descriptor
+of the running image. Board-aware builds use `version@boardDigest`. Profile
+0 has OTA disabled. Profile 2 requires provisioned hardware Secure Boot.
+The descriptor does not attest physical board identity.
+
+The bridge limits local TX residence to one second from the first accepted
+fragment, including waits before driver handoff. Stale jobs return
+`ESP_ERR_TIMEOUT`. Active or staged updates and in-flight TX requests are
+mutually exclusive. This local backpressure does not implement DCC.
+
 ## Feature parity
 
 | Existing feature | Rust implementation |
@@ -382,3 +401,54 @@ and their JVM/PCAP/Wireshark tests remain in the unchanged Android project.
 ## 1 Hz diagnostic statistics
 
 The firmware emits CTG1 type 6 once per second as a control/diagnostic record. It reports eligible Wi-Fi RX and accepted-capture rates, USB/BLE capture-output rates, transport byte/notification rates, queue occupancy, cumulative drop/error counters, and current BLE MTU/connection/PHY parameters. The periodic ESP timer only wakes an Embassy task; framing and transport submission remain outside the timer callback. See `../docs/DEBUG_DIAGNOSTICS.md` for the wire layout and counter interpretation.
+
+## Developer lab identity (0.8.0)
+
+This optional local self-test is available on developer builds, including RX-only.
+Production and signed-update profiles exclude the implementation. A bonded owner
+with authenticated passkey pairing and notifications enabled is required for all
+operations except status. Headless Just Works enrollment cannot provision keys.
+Use only trusted development firmware and a controlled Bluetooth environment.
+
+The receiver generates two independent P-256 keys with PSA Crypto. A single
+AES-256-GCM envelope in NVS namespace `lp_test`, key `vault1`, holds the private
+scalars, pinned test authority public key and test records. Each save uses a fresh
+random 96-bit nonce. The owner app supplies a per-receiver wrapping key over the
+encrypted BLE session for each protected operation. The signing keys have no
+private export command. Software protection assumes trusted firmware and RAM.
+A modified firmware could capture the wrapping key. There is no hardware
+attestation, secure deletion guarantee, trusted UTC source or rollback counter.
+The device does not program eFuses. OTA keys and BLE bonds are separate.
+
+CTG1 request type 11 and reply type 12 use a 16-byte header. Bytes 8–11
+hold the little-endian transaction ID. Bytes 12–15 hold the operation,
+version 1, status (zero in requests) and zero. The normal CRC and COBS apply.
+USB rejects these requests. A reply always has a 196-byte body. Failed
+operations zero it. Success starts with bit flags for presence, authenticated
+owner, Secure Boot, flash encryption and issued records (after unlock).
+The remaining bytes are public output with zero padding.
+
+| Op | Request after header | Output after flags |
+| --- | --- | --- |
+| 0 Status | empty | empty |
+| 1 Create | wrapping key + authority public key | public keys |
+| 2 Read | wrapping key | public keys |
+| 3 Install | wrapping key + records + owner time | public keys |
+| 4 Prove | wrapping key + owner time + 32 random bytes | two raw 64-byte signatures |
+| 5 Certificates | wrapping key | records |
+| 6 Remove | wrapping key | empty |
+| 7 Rotate ticket | wrapping key | public keys, records invalidated |
+
+Public keys are X9.63 uncompressed points in device, ticket, authority order.
+Times are little-endian UInt64 Unix seconds. Records comprise issue time,
+enrollment expiry (up to 30 days), ticket expiry (up to 24 hours) and two raw
+P-256 signatures. The private Lanephase-Lab-v1 domain separates enrollment,
+ticket and possession checks. Only fixed transcripts can be signed. No ETSI
+certificate, traffic signing, authorization service or general signer is exposed.
+
+After an interrupted create or rotation, reconnect and inspect the state before
+issuing certificates. Never retry a mutation automatically. Remove the lab
+identity with the original Apple device before changing owners. A lost wrapping
+key cannot be recovered from exported JSON. Recovery then requires a controlled
+physical reset of lab storage. Erasing all NVS also removes unrelated settings
+and bonds. No such erase occurs automatically.

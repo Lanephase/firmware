@@ -1,6 +1,7 @@
 #include "tx_custom.h"
 
 #include <stddef.h>
+#include "esp_timer.h"
 
 #include "esp_private/wifi_os_adapter.h"
 
@@ -96,7 +97,8 @@ esp_err_t cits_wifi_80211_tx(
     bool en_sys_seq,
     const cits_wifi_tx_rate_config_t *tx_rate_config,
     wifi_band_t band,
-    wifi_bandwidth_t bandwidth
+    wifi_bandwidth_t bandwidth,
+    int64_t expires_us
 ) {
     if (buffer == NULL || len <= 0 || tx_rate_config == NULL) {
         return ESP_ERR_INVALID_ARG;
@@ -104,6 +106,13 @@ esp_err_t cits_wifi_80211_tx(
 
     esp_err_t result = ESP_OK;
     g_osi_funcs_p->_mutex_lock(g_wifi_global_lock);
+    /* Waiting on the binary driver's mutex consumes the same local budget.
+     * Check before buffer ownership passes to the private driver. The driver
+     * has no supported RF completion/deadline interface on this target. */
+    if (esp_timer_get_time() >= expires_us) {
+        g_osi_funcs_p->_mutex_unlock(g_wifi_global_lock);
+        return ESP_ERR_TIMEOUT;
+    }
     cits_ebuf_t *eb = (cits_ebuf_t *)ic_ebuf_alloc(buffer, 1, (uint32_t)len);
     if (eb == NULL) {
         result = ESP_ERR_NO_MEM;

@@ -89,6 +89,7 @@ static uint16_t tx_value_handle;
 static _Atomic uint16_t conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
 static _Atomic bool notify_enabled;
 static _Atomic bool link_secured;
+static _Atomic bool owner_authenticated;
 static enum enrollment_mode enrollment_mode;
 static bool startup_enrollment_checked;
 static bool owner_store_ready;
@@ -382,6 +383,7 @@ static const struct ble_gatt_svc_def services[] = {
 // Host task only. Invalidate commands even when a handle is reused.
 static void invalidate_session(void)
 {
+    owner_authenticated = false;
     notify_enabled = false;
     atomic_fetch_add(&connection_epoch, 1);
     cits_platform_ble_disconnected();
@@ -497,6 +499,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             (void)ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             return 0;
         }
+        owner_authenticated = desc.sec_state.authenticated;
         link_secured = true;
         enrollment_passkey = 0;
         ble_npl_callout_stop(&enrollment_timer);
@@ -842,6 +845,11 @@ bool cits_ble_session_ready(uint32_t epoch)
 {
     return link_secured && notify_enabled && conn_handle != CITS_BLE_INVALID_CONN_HANDLE &&
            epoch == cits_ble_epoch();
+}
+
+bool cits_ble_credential_ready(uint32_t epoch)
+{
+    return cits_ble_session_ready(epoch) && owner_authenticated;
 }
 
 static bool write_for_epoch(const uint8_t *data, size_t len, bool control, uint32_t epoch)

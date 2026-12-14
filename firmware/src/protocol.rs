@@ -15,6 +15,9 @@ pub const TX_SYSTEM_SEQUENCE: u16 = 1;
 pub const TX_COMPACT_RESULT: u16 = 2;
 pub const OK: i32 = 0;
 pub const NO_MEM: i32 = 0x101;
+pub const INVALID_STATE: i32 = 0x103;
+pub const NOT_SUPPORTED: i32 = 0x106;
+pub const TIMEOUT: i32 = 0x107;
 pub const INVALID_SIZE: i32 = 0x104;
 pub const INVALID_CRC: i32 = 0x109;
 
@@ -59,6 +62,14 @@ pub enum Request<'a> {
         len: u16,
         status: i32,
     },
+    Credentials {
+        id: u32,
+        op: u8,
+        payload: &'a [u8],
+    },
+    Identity {
+        id: u32,
+    },
     Enroll,
     Update {
         id: u32,
@@ -95,6 +106,26 @@ pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
             Request::Ignore
         };
     }
+    if decoded[5] == 11 {
+        if from_usb || header != 16 || n < 20 || decoded[13..16] != [1, 0, 0] {
+            return Request::Ignore;
+        }
+        let op = decoded[12];
+        let sizes = [0, 97, 32, 192, 72, 32, 32, 32];
+        if sizes.get(usize::from(op)) != Some(&(n - 20)) {
+            return Request::Ignore;
+        }
+        return Request::Credentials {
+            id: u32_at(decoded, 8),
+            op,
+            payload: &decoded[16..n - 4],
+        };
+    }
+    if decoded[5] == 9 && header == 12 && n == 16 {
+        return Request::Identity {
+            id: u32_at(decoded, 8),
+        };
+    }
     if decoded[5] == 7 {
         if header != 20 || n < 24 || decoded[13..16] != [0; 3] {
             return Request::Ignore;
@@ -119,6 +150,12 @@ pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
     let len = u16_at(decoded, 12) as usize;
     if len == 0 || len > MAX_PACKET || n != 20 + len {
         return reject(INVALID_SIZE);
+    }
+    // CRC protects the CTG1 transport only. TS 103 097 clauses 7.1 and 7.2
+    // require a separate security entity and authorized credentials for signed
+    // traffic. Neither BLE ownership nor an OTA key conveys ITS permissions.
+    if crate::config::RX_ONLY {
+        return reject(NOT_SUPPORTED);
     }
     Request::Transmit {
         id: u32_at(decoded, 8),
@@ -146,6 +183,14 @@ impl Decoder {
             len: 0,
             discarding: false,
         }
+    }
+    /// Erase both the decoded request and any residual COBS bytes after a vault command.
+    pub fn clear_sensitive(&mut self) {
+        for byte in &mut self.bytes {
+            // SAFETY: exclusive access to initialized bytes. Prevent dead-store elimination.
+            unsafe { core::ptr::write_volatile(byte, 0) };
+        }
+        self.reset();
     }
     pub fn gap(&mut self) {
         self.len = 0;
@@ -275,6 +320,35 @@ impl<'a> Encoder<'a> {
 }
 fn header(kind: u8, len: u16) -> [u8; 8] {
     [b'C', b'T', b'G', b'1', 1, kind, len as u8, (len >> 8) as u8]
+}
+
+pub fn encode_credentials(
+    out: &mut [u8],
+    id: u32,
+    op: u8,
+    status: u8,
+    body: &[u8; 196],
+) -> Result<usize, BufferTooSmall> {
+    let mut e = Encoder::new(out)?;
+    e.bytes(&header(12, 16))?;
+    e.bytes(&id.to_le_bytes())?;
+    e.bytes(&[op, 1, status, 0])?;
+    e.bytes(body)?;
+    e.finish()
+}
+
+pub fn encode_identity(
+    out: &mut [u8],
+    id: u32,
+    profile: u8,
+    version: &[u8; 32],
+) -> Result<usize, BufferTooSmall> {
+    let mut encoder = Encoder::new(out)?;
+    encoder.bytes(&header(10, 48))?;
+    encoder.bytes(&id.to_le_bytes())?;
+    encoder.bytes(&[profile, 0, 0, 0])?;
+    encoder.bytes(version)?;
+    encoder.finish()
 }
 
 pub fn encode_update_result(out: &mut [u8], id: u32, status: i32) -> Result<usize, BufferTooSmall> {

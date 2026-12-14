@@ -3,10 +3,24 @@ if(CONFIG_SECURE_BOOT AND NOT CITS_PRODUCTION_BOARD)
 endif()
 
 idf_component_register(
-    SRCS "platform.c" "cits_ble.c" "tx_custom.c" "update.c"
-    PRIV_REQUIRES app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_hw_support
+    SRCS "platform.c" "cits_ble.c" "update.c"
+    PRIV_REQUIRES efuse mbedtls app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_hw_support
     INCLUDE_DIRS "."
 )
+
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,-u,cits_lab_credentials")
+# Only developer builds contain the isolated laboratory authority client.
+if(NOT CONFIG_SECURE_BOOT AND NOT CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT)
+    target_sources(${COMPONENT_LIB} PRIVATE lab_credentials.c)
+endif()
+
+if((CONFIG_CITS_BOARD_WAVESHARE_TOUCH_169 AND NOT cits_board STREQUAL "waveshare-c5-touch-lcd-169") OR
+   (cits_board STREQUAL "waveshare-c5-touch-lcd-169" AND NOT CONFIG_CITS_BOARD_WAVESHARE_TOUCH_169))
+    message(FATAL_ERROR "Display configuration and board profile disagree. Use a fresh build directory.")
+endif()
+if(NOT CONFIG_CITS_RX_ONLY)
+    target_sources(${COMPONENT_LIB} PRIVATE tx_custom.c)
+endif()
 
 if(CONFIG_CITS_BOARD_WAVESHARE_TOUCH_169)
     target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_touch_169.c)

@@ -19,13 +19,17 @@ fn main() {
     let rx = value("CITS_PACKET_POOL_SIZE", 8);
     let tx = value("CITS_TX_POOL_SIZE", 4);
     let freq = value("CITS_RX_FREQUENCY_MHZ", 5900);
+    let rx_only = config.lines().any(|l| l == "CONFIG_CITS_RX_ONLY=y");
     let broadcast = !config
         .lines()
         .any(|l| l == "# CONFIG_CITS_BROADCAST_ONLY is not set");
     assert!((512..=4096).contains(&max_packet));
     assert!((4..=64).contains(&rx) && (2..=32).contains(&tx));
-    assert!((5860..=5900).contains(&freq));
-    let out = format!("pub const MAX_PACKET: usize = {max_packet};\npub const RX_POOL: usize = {rx};\npub const TX_POOL: usize = {tx};\npub const FREQUENCY: u16 = {freq};\npub const BROADCAST_ONLY: bool = {broadcast};\n");
+    assert!(
+        matches!(freq, 5860 | 5870 | 5880 | 5890 | 5900),
+        "unsupported ITS-G5 channel center"
+    );
+    let out = format!("pub const MAX_PACKET: usize = {max_packet};\npub const RX_POOL: usize = {rx};\npub const TX_POOL: usize = {tx};\npub const FREQUENCY: u16 = {freq};\npub const BROADCAST_ONLY: bool = {broadcast};\npub const RX_ONLY: bool = {rx_only};\n");
     fs::write(
         PathBuf::from(env::var_os("OUT_DIR").unwrap()).join("config.rs"),
         out,
