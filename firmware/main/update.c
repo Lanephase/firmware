@@ -4,6 +4,8 @@
 #include <string.h>
 
 #include "cits_ble.h"
+#include "platform.h"
+#include "ctg1.h"
 #include "esp_ota_ops.h"
 #include "esp_secure_boot.h"
 #include "esp_timer.h"
@@ -81,9 +83,9 @@ uint8_t cits_platform_identity(uint8_t version[32])
     uint16_t numbers[3];
     const char *board;
     if (!read_identity(running.version, numbers, &board)) return 0;
-/* Profile 1 is reserved for the separate signed-open OTA implementation.
- * Returning a board hash on a lab build must never grant update authority. */
-#if CONFIG_SECURE_BOOT
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT && CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME
+    return esp_secure_boot_enabled() ? 0 : 1;
+#elif CONFIG_SECURE_BOOT
     return esp_secure_boot_enabled() ? 2 : 0;
 #else
     return 0;
@@ -115,10 +117,13 @@ void cits_update_expire(void)
 int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
                             uint32_t value, const uint8_t *data, size_t length)
 {
-#if !CONFIG_SECURE_BOOT
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT && CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME
+    if (esp_secure_boot_enabled()) return ESP_ERR_INVALID_STATE;
+#elif CONFIG_SECURE_BOOT
+    if (!esp_secure_boot_enabled()) return ESP_ERR_NOT_SUPPORTED;
+#else
     return ESP_ERR_NOT_SUPPORTED;
 #endif
-    if (!esp_secure_boot_enabled()) return ESP_ERR_NOT_SUPPORTED;
 
     cits_update_expire();
     if (!usb && !cits_ble_session_ready(epoch)) return ESP_ERR_INVALID_STATE;
@@ -127,7 +132,8 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
     if (operation == 1) {
         if (update.active) return ESP_ERR_INVALID_STATE;
         const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
-        if (value == 0 || target == NULL || value > target->size) return ESP_ERR_INVALID_SIZE;
+        if (value < 8192 || value % 4096 != 0 || target == NULL || value > target->size ||
+            cits_platform_slot() != target->size) return ESP_ERR_INVALID_SIZE;
         esp_err_t err = esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &update.handle);
         if (err != ESP_OK) return err;
         update.active = true;
@@ -146,7 +152,7 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
         return ESP_OK;
     }
     if (operation == 2) {
-        if (value != update.received || length == 0 || length > 1024 ||
+        if (value != update.received || length == 0 || length > CTG1_MAX_CHUNK ||
             length > update.expected - update.received) return ESP_ERR_INVALID_SIZE;
         esp_err_t err = esp_ota_write(update.handle, data, length);
         if (err != ESP_OK) {
@@ -160,7 +166,7 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
     }
     if (operation != 3 || update.received != update.expected) return ESP_ERR_INVALID_SIZE;
 
-    /* With Secure Boot enabled esp_ota_end validates the app signature.
+    /* Both RSA profiles require ESP-IDF signature verification in esp_ota_end.
      * Only a successful verification can change the next boot slot. */
     update.active = false;
     cits_ui_update(CITS_OTA_VERIFYING, 0, 0);

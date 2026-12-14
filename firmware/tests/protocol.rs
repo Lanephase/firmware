@@ -517,3 +517,56 @@ fn lab_credentials_are_ble_only_versioned_and_bounded() {
         assert_eq!(&decoded[212..], &bitwise_crc(&decoded[..212]).to_le_bytes());
     }
 }
+
+#[test]
+fn discovery_profiles_and_layouts() {
+    let mut out = [0; 64];
+    for profile in 0..=2 {
+        for slot in [0, ctg1::SLOT_4, ctg1::SLOT_8, ctg1::SLOT_16] {
+            for authenticated in [false, true] {
+                for busy in [false, true] {
+                    let facts = Discovery {
+                        profile,
+                        slot,
+                        authenticated,
+                        busy,
+                        certificates: true,
+                        display: true,
+                    };
+                    let n = encode_capabilities(&mut out, 42, facts).unwrap();
+                    let raw = decode(&out[..n]);
+                    let word = |i| u32::from_le_bytes(raw[i..i + 4].try_into().unwrap());
+                    assert_eq!(raw.len(), 44);
+                    assert_eq!(word(8), 42);
+                    assert_eq!(word(12), 1);
+                    assert_eq!(word(28), slot);
+                    assert_eq!(word(36), u32::from(profile));
+                    let allowed = word(20);
+                    assert_eq!(allowed & !word(16), 0);
+                    assert_eq!(allowed & 35, 35);
+                    let writable = slot != 0 && !busy;
+                    assert_eq!(
+                        allowed & 4 != 0,
+                        writable && !cits_to_go_firmware::config::RX_ONLY
+                    );
+                    assert_eq!(allowed & 8 != 0, writable && authenticated && profile == 0);
+                    assert_eq!(allowed & 16 != 0, writable && profile != 0);
+                    assert!(encode_capabilities(&mut out[..n - 1], 42, facts).is_err());
+                }
+            }
+        }
+    }
+    let raw = decode(&frame(b"CTG1\x01\x0d\x0c\x00\x2a\0\0\0".to_vec()));
+    for usb in [false, true] {
+        assert!(matches!(
+            parse_record(&raw, usb),
+            Request::Discover { id: 42 }
+        ));
+        for i in 0..raw.len() {
+            let mut bad = raw.clone();
+            bad[i] ^= 1;
+            assert!(matches!(parse_record(&bad, usb), Request::Ignore));
+            assert!(matches!(parse_record(&raw[..i], usb), Request::Ignore));
+        }
+    }
+}

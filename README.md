@@ -108,15 +108,18 @@ environment. Laboratory credentials require authenticated passkey pairing.
 ## Inside the firmware
 
 - **Capture and transport.** Rust and Embassy manage bounded packet buffers,
-  CTG1 framing and the USB and BLE data paths. [Transport counters](docs/DEBUG_DIAGNOSTICS.md)
+  [CTG1 framing and compatibility](protocol/ctg1/README.md) and the USB and BLE data paths. [Transport counters](docs/DEBUG_DIAGNOSTICS.md)
   help distinguish capture loss from a slow client.
 - **Display and touch.** A shared UI model separates the screen state from
   the [board drivers](firmware/main/boards). The reference board uses a
   240 × 280 display.
 - **Storage.** BLE bonds, owner data and the encrypted lab vault share one
   NVS partition. Lab writes check the remaining capacity before replacing a record.
-- **Updates.** The [factory profile](firmware/PRODUCTION.md) supports signed
-  OTA updates with rollback. Firmware release publication is gated on
+- **Updates.** The [Lanephase Community profile](docs/FIRMWARE_RELEASE_PLAN.md#owner-flashable-boards)
+  supports signed updates over BLE and USB after one signed USB installation.
+  The [Lanephase Production profile](firmware/PRODUCTION.md) also enforces Secure Boot.
+  Both share one signed release index and use [separate RSA signers](docs/FIRMWARE_RELEASE_PLAN.md#signing-identities).
+  Both support rollback. Development builds cannot install OTA images. Firmware release publication is gated on
   [hardware acceptance](docs/FIRMWARE_RELEASE_PLAN.md).
 - **Laboratory use.** The private certificate self-test checks key possession.
   It cannot authorize or sign public C-ITS traffic. See the [ETSI audit](firmware/ETSI-AUDIT.md)

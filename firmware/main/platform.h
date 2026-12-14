@@ -33,3 +33,5 @@ void cits_rs_ble_reset(void);
 void cits_rs_tx_done(int32_t);
 void cits_rs_statistics_tick(void);
 void cits_platform_stats(cits_platform_stats_t *out);
+uint32_t cits_platform_slot(void);
+bool cits_platform_display(void);

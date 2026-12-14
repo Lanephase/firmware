@@ -17,8 +17,8 @@ if [[ ! "$baud" =~ ^[1-9][0-9]*$ ]]; then
 fi
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source scripts/board.sh
-if [[ "$variant" == production ]]; then
-  echo "Production images require signed factory provisioning; serial recovery flashing is disabled." >&2
+if [[ "$variant" == production || "$variant" == open-ota ]]; then
+  echo "Sign the application offline before installation. Direct flashing of signing inputs is disabled." >&2
   exit 2
 fi
 # No erase-flash and no merged image: leave the NVS partition untouched.

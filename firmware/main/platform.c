@@ -2,6 +2,7 @@
  * This file owns driver/RTOS objects and translates C bitfield metadata. */
 #include "sdkconfig.h"
 #include "platform.h"
+#include "ctg1.h"
 #include "ble_ingress.h"
 #include "cits_ble.h"
 #include "tx_custom.h"
@@ -395,4 +396,33 @@ void app_main(void) {
     }
     cits_ui_check_ota();
     cits_rs_run();
+}
+
+bool cits_platform_display(void) { return cits_ui_has_display(); }
+
+/* Report the running partition table, not a guessed size from the board name.
+ * A legacy table is readable but must never qualify for the new update path. */
+uint32_t cits_platform_slot(void)
+{
+    const esp_partition_t *a = esp_partition_find_first(ESP_PARTITION_TYPE_APP,
+        ESP_PARTITION_SUBTYPE_APP_OTA_0, "ota_0");
+    const esp_partition_t *b = esp_partition_find_first(ESP_PARTITION_TYPE_APP,
+        ESP_PARTITION_SUBTYPE_APP_OTA_1, "ota_1");
+    const esp_partition_t *nvs = esp_partition_find_first(ESP_PARTITION_TYPE_DATA,
+        ESP_PARTITION_SUBTYPE_DATA_NVS, "nvs");
+    const esp_partition_t *next = esp_ota_get_next_update_partition(NULL);
+    if (!a || !b || !next || !nvs || a->size != b->size || next->size != a->size ||
+        a->address != 0x20000 || b->address != a->address + a->size ||
+        nvs->address != b->address + b->size || nvs->size != 0x20000 ||
+        (next->address != a->address && next->address != b->address)) return 0;
+#if CONFIG_ESPTOOLPY_FLASHSIZE_16MB
+    const uint32_t expected = CTG1_SLOT_16;
+#elif CONFIG_ESPTOOLPY_FLASHSIZE_8MB
+    const uint32_t expected = CTG1_SLOT_8;
+#elif CONFIG_ESPTOOLPY_FLASHSIZE_4MB
+    const uint32_t expected = CTG1_SLOT_4;
+#else
+    const uint32_t expected = 0;
+#endif
+    return next->size == expected ? expected : 0;
 }

@@ -128,6 +128,22 @@ class BuildScripts(unittest.TestCase):
             self.assertIn('xiao-esp32c5', result.stderr)
         self.assertFalse(self.log.exists())
 
+    def test_unsigned_ota_inputs_cannot_be_flashed(self):
+        for profile in ("open-ota", "production"):
+            self.env["CITS_VARIANT"] = profile
+            result = self.run_script("flash.sh", "/dev/ttyACM0")
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("Sign the application offline", result.stderr)
+            self.assertFalse(self.log.exists())
+
+    def test_open_profile_sets_board_identity(self):
+        self.env.update(CITS_VARIANT="open-ota", CITS_BOARD="waveshare-c5-touch-lcd-169")
+        result = self.run_script("build.sh")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        args = next(args for name, args in self.calls() if name == "idf.py")
+        self.assertIn("CITS_OPEN_BOARD=waveshare-c5-touch-lcd-169", args)
+        self.assertFalse(any(name == "esptool" for name, _ in self.calls()))
+
     def test_bad_flash_arguments_do_not_invoke_idf(self):
         for args in ((), ('port', 'bad'), ('port', '0'), ('port', '1', 'extra')):
             self.assertEqual(self.run_script('flash.sh', *args).returncode, 2)

@@ -70,16 +70,33 @@ def check_sdkconfig(sdkconfig, files):
         raise SystemExit(f"{sdkconfig} ignored board settings: {missing}")
 
 
-def build(job, out):
+def build(job, out, open_ota=False):
     board, firmware = job["board"]["id"], job["firmware"]["id"]
     build_dir = ROOT / f"build-release-{firmware}-{board}"
     subprocess.run(["rm", "-rf", str(build_dir)], check=True)
     defaults = ["sdkconfig.defaults"] + [str(f.relative_to(ROOT)) for f in fragments(job)]
-    subprocess.run(["idf.py", "-B", str(build_dir), "-D", "IDF_TARGET=esp32c5",
+    extra = []
+    if open_ota:
+        defaults.append("variants/open-ota.defaults")
+        extra = ["-D", f"CITS_OPEN_BOARD={board}"]
+    subprocess.run(["idf.py", *extra, "-B", str(build_dir), "-D", "IDF_TARGET=esp32c5",
                     "-D", f"SDKCONFIG={build_dir}/sdkconfig",
                     "-D", f"SDKCONFIG_DEFAULTS={';'.join(defaults)}", "build"],
                    cwd=ROOT, check=True)
     check_sdkconfig(build_dir / "sdkconfig", fragments(job))
+    merge(job, out, build_dir, open_ota)
+
+
+def merge(job, out, build_dir, open_ota):
+    if open_ota:
+        check_sdkconfig(build_dir / "sdkconfig", [ROOT / "variants/open-ota.defaults"])
+        actual = set((build_dir / "sdkconfig").read_text().splitlines())
+        required = {"CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_CITS_AUTO_PAIR_UNOWNED=y",
+                    "# CONFIG_SECURE_FLASH_ENC_ENABLED is not set", "CONFIG_SECURE_SIGNED_ON_UPDATE=y"}
+        if not required <= actual:
+            raise SystemExit(f"Invalid signed-open configuration: {sorted(required - actual)}")
+        app = (build_dir / "cits-to-go-firmware-rs.bin").read_bytes()
+        (out / (job["board"]["id"] + ".unsigned.bin")).write_bytes(app)
     target = out / job["file"]
     subprocess.run(["esptool", "--chip", "esp32c5", "merge-bin", "--format", "raw",
                     "-o", str(target), "@flash_args"], cwd=build_dir, check=True)
@@ -119,6 +136,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", required=True)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--open-ota", action="store_true", help="Build software-verified signed OTA inputs")
     parser.add_argument("--board", help="Build one catalog board (default: all)")
     args = parser.parse_args()
     catalog = json.loads((ROOT / "images.json").read_text())
@@ -131,7 +149,7 @@ def main():
     out = args.out.resolve()
     for job in jobs:
         print(f"Building {job['file']}", flush=True)
-        build(job, out)
+        build(job, out, args.open_ota)
     (out / MANIFEST_NAME).write_text(
         json.dumps(manifest(catalog, jobs, out, args.version), indent=2) + "\n")
     print(f"Wrote {len(jobs)} images and {MANIFEST_NAME} to {out}")

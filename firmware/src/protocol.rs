@@ -4,7 +4,7 @@
 //! second full-size decoded TX buffer. RX decodes COBS in-place.
 pub use crate::config::MAX_PACKET;
 // OTA writes must fit even on profiles with smaller capture buffers.
-const MAX_UPDATE_DATA: usize = 1024;
+const MAX_UPDATE_DATA: usize = ctg1::MAX_CHUNK;
 pub const MAX_DECODED: usize = if 32 + MAX_PACKET < 20 + MAX_UPDATE_DATA {
     20 + MAX_UPDATE_DATA + 4
 } else {
@@ -13,13 +13,9 @@ pub const MAX_DECODED: usize = if 32 + MAX_PACKET < 20 + MAX_UPDATE_DATA {
 pub const MAX_ENCODED: usize = MAX_DECODED + MAX_DECODED / 254 + 2;
 pub const TX_SYSTEM_SEQUENCE: u16 = 1;
 pub const TX_COMPACT_RESULT: u16 = 2;
-pub const OK: i32 = 0;
-pub const NO_MEM: i32 = 0x101;
-pub const INVALID_STATE: i32 = 0x103;
-pub const NOT_SUPPORTED: i32 = 0x106;
-pub const TIMEOUT: i32 = 0x107;
-pub const INVALID_SIZE: i32 = 0x104;
-pub const INVALID_CRC: i32 = 0x109;
+#[path = "ctg1.rs"]
+pub mod ctg1;
+pub use ctg1::{INVALID_CRC, INVALID_SIZE, INVALID_STATE, NOT_SUPPORTED, NO_MEM, OK, TIMEOUT};
 
 const fn crc_table() -> [u32; 256] {
     let mut table = [0; 256];
@@ -67,6 +63,9 @@ pub enum Request<'a> {
         op: u8,
         payload: &'a [u8],
     },
+    Discover {
+        id: u32,
+    },
     Identity {
         id: u32,
     },
@@ -82,11 +81,11 @@ pub enum Request<'a> {
 
 pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
     let n = decoded.len();
-    if n < 12 || &decoded[..4] != b"CTG1" || decoded[4] != 1 {
+    if n < 12 || &decoded[..4] != b"CTG1" || decoded[4] != ctg1::FRAME {
         return Request::Ignore;
     }
     let header = u16_at(decoded, 6) as usize;
-    let tx = decoded[5] == 2 && header == 16 && n >= 20;
+    let tx = decoded[5] == ctg1::SUBMIT && header == ctg1::SUBMIT_HEADER as usize && n >= 20;
     let reject = |status| Request::Reject {
         id: u32_at(decoded, 8),
         len: u16_at(decoded, 12),
@@ -99,19 +98,19 @@ pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
             Request::Ignore
         };
     }
-    if decoded[5] == 4 {
+    if decoded[5] == ctg1::ENROLL {
         return if from_usb && header == 12 && n == 16 && decoded[8] == 1 {
             Request::Enroll
         } else {
             Request::Ignore
         };
     }
-    if decoded[5] == 11 {
+    if decoded[5] == ctg1::CREDENTIAL {
         if from_usb || header != 16 || n < 20 || decoded[13..16] != [1, 0, 0] {
             return Request::Ignore;
         }
         let op = decoded[12];
-        let sizes = [0, 97, 32, 192, 72, 32, 32, 32];
+        let sizes = ctg1::CREDENTIAL_LENGTHS;
         if sizes.get(usize::from(op)) != Some(&(n - 20)) {
             return Request::Ignore;
         }
@@ -121,12 +120,17 @@ pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
             payload: &decoded[16..n - 4],
         };
     }
-    if decoded[5] == 9 && header == 12 && n == 16 {
+    if decoded[5] == ctg1::DISCOVER && header == ctg1::DISCOVER_HEADER as usize && n == header + 4 {
+        return Request::Discover {
+            id: u32_at(decoded, 8),
+        };
+    }
+    if decoded[5] == ctg1::IDENTITY && header == ctg1::IDENTITY_HEADER as usize && n == 16 {
         return Request::Identity {
             id: u32_at(decoded, 8),
         };
     }
-    if decoded[5] == 7 {
+    if decoded[5] == ctg1::UPDATE {
         if header != 20 || n < 24 || decoded[13..16] != [0; 3] {
             return Request::Ignore;
         }
@@ -319,7 +323,84 @@ impl<'a> Encoder<'a> {
     }
 }
 fn header(kind: u8, len: u16) -> [u8; 8] {
-    [b'C', b'T', b'G', b'1', 1, kind, len as u8, (len >> 8) as u8]
+    [
+        b'C',
+        b'T',
+        b'G',
+        b'1',
+        ctg1::FRAME,
+        kind,
+        len as u8,
+        (len >> 8) as u8,
+    ]
+}
+
+/// Runtime facts, independent of the Apple client and marketing version.
+#[derive(Clone, Copy, Default)]
+pub struct Discovery {
+    pub profile: u8,
+    pub slot: u32,
+    pub display: bool,
+    pub certificates: bool,
+    pub authenticated: bool,
+    pub busy: bool,
+}
+
+pub fn encode_capabilities(
+    out: &mut [u8],
+    id: u32,
+    facts: Discovery,
+) -> Result<usize, BufferTooSmall> {
+    use ctg1::*;
+    let mut compiled = FEATURE_CAPTURE | FEATURE_STATISTICS;
+    if !crate::config::RX_ONLY {
+        compiled |= FEATURE_LAB;
+    }
+    if facts.display {
+        compiled |= FEATURE_DISPLAY;
+    }
+    if facts.certificates && facts.profile == PROFILE_DEVELOPMENT {
+        compiled |= FEATURE_CERTIFICATES;
+    }
+    let layout = match facts.slot {
+        SLOT_4 => LAYOUT_4,
+        SLOT_8 => LAYOUT_8,
+        SLOT_16 => LAYOUT_16,
+        _ => 0,
+    };
+    if matches!(facts.profile, PROFILE_SIGNED_OPEN | PROFILE_SECURE_BOOT) && layout != 0 {
+        compiled |= FEATURE_OTA;
+    }
+    let mut allowed = compiled;
+    if !facts.authenticated {
+        allowed &= !FEATURE_CERTIFICATES;
+    }
+    if facts.busy || layout == 0 {
+        allowed &= !(FEATURE_LAB | FEATURE_CERTIFICATES | FEATURE_OTA);
+    }
+    let mut bytes = [0u8; CAPABILITIES_HEADER as usize];
+    bytes[..8].copy_from_slice(&header(CAPABILITIES, CAPABILITIES_HEADER));
+    bytes[8..12].copy_from_slice(&id.to_le_bytes());
+    macro_rules! field {
+        ($offset:expr,$value:expr) => {{
+            let data = ($value).to_le_bytes();
+            bytes[$offset..$offset + data.len()].copy_from_slice(&data);
+        }};
+    }
+    field!(OFFSET_MAJOR, MAJOR);
+    field!(OFFSET_MINOR, MINOR);
+    field!(OFFSET_COMPILED, compiled);
+    field!(OFFSET_ALLOWED, allowed);
+    field!(OFFSET_PACKET, MAX_PACKET as u16);
+    if compiled & FEATURE_OTA != 0 {
+        field!(OFFSET_CHUNK, MAX_CHUNK as u16);
+    }
+    field!(OFFSET_SLOT, facts.slot);
+    field!(OFFSET_LAYOUT, layout);
+    bytes[OFFSET_PROFILE] = facts.profile;
+    let mut e = Encoder::new(out)?;
+    e.bytes(&bytes)?;
+    e.finish()
 }
 
 pub fn encode_credentials(
@@ -330,7 +411,7 @@ pub fn encode_credentials(
     body: &[u8; 196],
 ) -> Result<usize, BufferTooSmall> {
     let mut e = Encoder::new(out)?;
-    e.bytes(&header(12, 16))?;
+    e.bytes(&header(ctg1::CREDENTIALS, ctg1::CREDENTIALS_HEADER))?;
     e.bytes(&id.to_le_bytes())?;
     e.bytes(&[op, 1, status, 0])?;
     e.bytes(body)?;
@@ -344,7 +425,7 @@ pub fn encode_identity(
     version: &[u8; 32],
 ) -> Result<usize, BufferTooSmall> {
     let mut encoder = Encoder::new(out)?;
-    encoder.bytes(&header(10, 48))?;
+    encoder.bytes(&header(ctg1::IDENTIFIED, ctg1::IDENTIFIED_HEADER))?;
     encoder.bytes(&id.to_le_bytes())?;
     encoder.bytes(&[profile, 0, 0, 0])?;
     encoder.bytes(version)?;
@@ -353,7 +434,7 @@ pub fn encode_identity(
 
 pub fn encode_update_result(out: &mut [u8], id: u32, status: i32) -> Result<usize, BufferTooSmall> {
     let mut encoder = Encoder::new(out)?;
-    encoder.bytes(&header(8, 16))?;
+    encoder.bytes(&header(ctg1::UPDATED, ctg1::UPDATED_HEADER))?;
     encoder.bytes(&id.to_le_bytes())?;
     encoder.bytes(&status.to_le_bytes())?;
     encoder.finish()
@@ -367,7 +448,7 @@ pub struct CaptureMeta {
     pub rx_state: u8,
 }
 
-pub const STATISTICS_HEADER_LEN: u16 = 112;
+pub const STATISTICS_HEADER_LEN: u16 = ctg1::STATISTICS_HEADER;
 pub const STATS_USB_CONNECTED: u32 = 1 << 0;
 pub const STATS_BLE_CONNECTED: u32 = 1 << 1;
 pub const STATS_BLE_NOTIFY_ENABLED: u32 = 1 << 2;
@@ -425,7 +506,7 @@ pub fn encode_capture(
         return Err(BufferTooSmall);
     }
     let mut e = Encoder::new(out)?;
-    e.bytes(&header(1, 32))?;
+    e.bytes(&header(ctg1::CAPTURE, ctg1::CAPTURE_HEADER))?;
     e.bytes(&(is_broadcast(packet) as u16).to_le_bytes())?;
     e.bytes(&seq.to_le_bytes())?;
     e.bytes(&meta.timestamp_us.to_le_bytes())?;
@@ -456,7 +537,7 @@ pub fn encode_tx_result(
     flags: u16,
 ) -> Result<usize, BufferTooSmall> {
     let mut e = Encoder::new(out)?;
-    e.bytes(&header(3, 20))?;
+    e.bytes(&header(ctg1::RESULT, ctg1::RESULT_HEADER))?;
     e.bytes(&id.to_le_bytes())?;
     e.bytes(&status.to_le_bytes())?;
     e.bytes(&len.to_le_bytes())?;
@@ -473,7 +554,7 @@ pub fn encode_tx_result(
 }
 pub fn encode_enrollment(out: &mut [u8], status: i32) -> Result<usize, BufferTooSmall> {
     let mut e = Encoder::new(out)?;
-    e.bytes(&header(5, 16))?;
+    e.bytes(&header(ctg1::ENROLLED, ctg1::ENROLLED_HEADER))?;
     e.bytes(&status.to_le_bytes())?;
     e.bytes(&[(status == OK) as u8, 0, 0, 0])?;
     e.finish()
@@ -481,7 +562,7 @@ pub fn encode_enrollment(out: &mut [u8], status: i32) -> Result<usize, BufferToo
 
 pub fn encode_statistics(out: &mut [u8], stats: Statistics) -> Result<usize, BufferTooSmall> {
     let mut e = Encoder::new(out)?;
-    e.bytes(&header(6, STATISTICS_HEADER_LEN))?;
+    e.bytes(&header(ctg1::STATISTICS, STATISTICS_HEADER_LEN))?;
     for value in [
         stats.uptime_ms,
         stats.sample_ms,

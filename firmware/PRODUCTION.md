@@ -51,11 +51,9 @@ the encrypted owner connection and reserves the inactive slot for that
 connection. Disconnecting or timing out aborts staging. On success, restart
 the receiver so that rollback-aware startup checks run.
 
-On the offline signing station, run
-`python3 scripts/sign_ota.py --private-key PRIVATE.pem --public-key PUBLIC.pem UNSIGNED_APP.bin SIGNED_APP.bin`.
-It uses
-`espsecure` Secure Boot v2, verifies against the provided public key, and
-prints the resulting SHA-256. Ship only the signed application over BLE.
+Use the [Lanephase Production signing procedure](../docs/FIRMWARE_RELEASE_PLAN.md#signing-identities)
+on the trusted signing host. The Community key is never used for factory units.
+Ship only the signed application over BLE.
 The first provisioned image must come from the board's production profile
 with the signed board identity and release version. The receiver checks the
 project name, board identity, increasing release version, and security version

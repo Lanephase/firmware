@@ -54,9 +54,10 @@ static int64_t now;
 static const esp_partition_t running = { 0x1e0000 }, inactive = { 0x1e0000 };
 static esp_app_desc_t installed = { "cits", "0.5.0@a123456789ab", 2 };
 static esp_app_desc_t candidate = { "cits", "0.6.0@a123456789ab", 2 };
-static const uint8_t data[] = { 0xe9, 1, 2 };
+static const uint8_t data[1024] = { 0xe9, 1, 2 };
 
 bool esp_secure_boot_enabled(void) { return secure; }
+uint32_t cits_platform_slot(void) { return inactive.size; }
 bool cits_ble_session_ready(uint32_t supplied) { return supplied == epoch; }
 int64_t esp_timer_get_time(void) { return now; }
 const esp_partition_t *esp_ota_get_running_partition(void) { return &running; }
@@ -89,26 +90,38 @@ static int command(bool usb, uint32_t session, uint8_t operation, uint32_t value
 }
 
 static void stage(void) {
-    assert(command(false, epoch, 1, sizeof(data)) == ESP_OK);
+    assert(command(false, epoch, 1, 8192) == ESP_OK);
     assert(cits_update_pending());
     assert(command(false, epoch, 2, 1) == ESP_ERR_INVALID_SIZE);
     assert(command(false, epoch, 3, 0) == ESP_ERR_INVALID_SIZE);
-    assert(command(false, epoch, 2, 0) == ESP_OK);
+    for (unsigned offset=0; offset<8192; offset+=sizeof(data))
+        assert(command(false, epoch, 2, offset) == ESP_OK);
 }
 
 int main(void) {
-    assert(command(false, epoch, 1, sizeof(data)) == ESP_ERR_NOT_SUPPORTED);
     uint8_t version[32];
     assert(!cits_update_pending());
+#if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
+    const int expected_profile = 1;
+    secure = true;
     assert(cits_platform_identity(version) == 0);
-    assert(memcmp(version, installed.version, 32) == 0);
+    assert(command(false, epoch, 1, 8192) == ESP_ERR_INVALID_STATE);
+    secure = false;
+#else
+    const int expected_profile = 2;
+    assert(cits_platform_identity(version) == 0);
+    assert(command(false, epoch, 1, 8192) == ESP_ERR_NOT_SUPPORTED);
     secure = true;
 #if !CONFIG_SECURE_BOOT
     assert(cits_platform_identity(version) == 0);
-    assert(command(false, epoch, 1, sizeof(data)) == ESP_ERR_NOT_SUPPORTED);
+    assert(command(false, epoch, 1, 8192) == ESP_ERR_NOT_SUPPORTED);
     return 0;
 #endif
-    assert(cits_platform_identity(version) == 2);
+#endif
+    assert(cits_platform_identity(version) == expected_profile);
+    assert(memcmp(version, installed.version, 32) == 0);
+    assert(command(false, epoch, 1, 4096) == ESP_ERR_INVALID_SIZE);
+    assert(command(false, epoch, 1, 8193) == ESP_ERR_INVALID_SIZE);
     assert(command(false, epoch - 1, 1, sizeof(data)) == ESP_ERR_INVALID_STATE);
     stage();
     assert(command(true, 0, 4, 0) == ESP_ERR_INVALID_STATE && aborts == 0);
@@ -137,9 +150,9 @@ int main(void) {
     candidate.secure_version = 2;
     stage();
     assert(command(false, epoch, 3, 0) == ESP_OK && selects == 1);
-    assert(command(false, epoch, 1, sizeof(data)) == ESP_ERR_INVALID_STATE);
+    assert(command(false, epoch, 1, 8192) == ESP_ERR_INVALID_STATE);
     assert(cits_update_pending());
-    assert(cits_platform_identity(version) == 2);
+    assert(cits_platform_identity(version) == expected_profile);
     assert(memcmp(version, installed.version, 32) == 0);
     memset(installed.version, 'X', 32);
     assert(cits_platform_identity(version) == 0 && version[0] == 0);
@@ -163,10 +176,12 @@ class UpdateStateMachine(unittest.TestCase):
             runner = directory / "runner.c"
             runner.write_text(RUNNER)
             check = directory / "check"
-            for secure in (0, 1):
+            for secure, software in ((0, 0), (1, 0), (0, 1)):
                 subprocess.run(
                     ["cc", "-Wall", "-Wextra", "-Werror", "-I", str(directory),
-                     f"-DCONFIG_SECURE_BOOT={secure}", str(ROOT / "main/update.c"),
+                     f"-DCONFIG_SECURE_BOOT={secure}",
+                     f"-DCONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT={software}",
+                     f"-DCONFIG_SECURE_SIGNED_APPS_RSA_SCHEME={software}", str(ROOT / "main/update.c"),
                      str(runner), "-o", str(check)],
                     check=True,
                 )

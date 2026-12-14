@@ -6,6 +6,11 @@ umask 077
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 case "$1" in
+  open-ota)
+    version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
+    python3 scripts/build_images.py --open-ota --version "$version" --board "$CITS_BOARD" --out "$work/images"
+    bash scripts/ci_open_ota.sh "$work"
+    ;;
   development)
     version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
     python3 scripts/build_images.py --version "$version" --board "$CITS_BOARD" --out "$work/images"
