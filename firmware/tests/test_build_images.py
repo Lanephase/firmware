@@ -17,15 +17,15 @@ CATALOG = json.loads((ROOT / 'images.json').read_text())
 
 
 class ImageMatrix(unittest.TestCase):
-    def test_xiao_standard_keeps_the_legacy_file_name(self):
-        self.assertEqual(build_images.image_file_name('cits-to-go', 'xiao-esp32c5', '2.72.0'),
-                         'CITS-to-go-firmware-v2.72.0.bin')
+    def test_standard_image_includes_the_board(self):
+        self.assertEqual(build_images.image_file_name('lanephase', 'xiao-esp32c5', '2.72.0'),
+                         'lanephase-firmware-xiao-esp32c5-v2.72.0.bin')
 
     def test_other_names_carry_variant_and_board(self):
-        self.assertEqual(build_images.image_file_name('cits-to-go', 'otm-i5r-r1', '1.0.0'),
-                         'CITS-to-go-firmware-otm-i5r-r1-v1.0.0.bin')
+        self.assertEqual(build_images.image_file_name('lanephase', 'otm-i5r-r1', '1.0.0'),
+                         'lanephase-firmware-otm-i5r-r1-v1.0.0.bin')
         self.assertEqual(build_images.image_file_name('special', 'xiao-esp32c5', '1.0.0'),
-                         'CITS-to-go-firmware-special-xiao-esp32c5-v1.0.0.bin')
+                         'lanephase-firmware-special-xiao-esp32c5-v1.0.0.bin')
 
     def test_catalog_expands_and_every_board_has_a_profile(self):
         jobs = build_images.plan(CATALOG, '1.0.0')
@@ -47,16 +47,16 @@ class ImageMatrix(unittest.TestCase):
         job = next(job for job in build_images.plan(CATALOG, '1.0.0')
                    if job['board']['id'] == 'waveshare-c5-touch-lcd-169')
         self.assertTrue(job['board']['experimental'])
-        self.assertEqual(job['file'], 'CITS-to-go-firmware-waveshare-c5-touch-lcd-169-v1.0.0.bin')
+        self.assertEqual(job['file'], 'lanephase-firmware-waveshare-c5-touch-lcd-169-v1.0.0.bin')
         settings = build_images.expected_settings(build_images.fragments(job))
         self.assertIn('CONFIG_ESPTOOLPY_FLASHSIZE="16MB"', settings)
-        self.assertIn('# CONFIG_CITS_LED_ENABLED is not set', settings)
+        self.assertIn('# CONFIG_LP_LED_ENABLED is not set', settings)
 
     def test_manifest_includes_offsets_and_lengths_from_flash_arguments(self):
         job = build_images.plan(CATALOG, '1.0.0')[0]
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
-            build = root / 'build-release-cits-to-go-xiao-esp32c5'
+            build = root / 'build-release-lanephase-xiao-esp32c5'
             build.mkdir()
             (build / 'app.bin').write_bytes(b'app')
             (build / 'boot.bin').write_bytes(b'boot')

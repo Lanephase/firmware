@@ -90,7 +90,7 @@ def validate_input(profile, board, version, data, settings):
 
 def sign_app(args):
     build = args.build
-    data = (build/"cits-to-go-firmware-rs.bin").read_bytes()
+    data = (build/"lanephase-firmware.bin").read_bytes()
     validate_input(args.profile, args.board, args.version, data,
                    set((build/"sdkconfig").read_text().splitlines()))
     path = args.out / (args.board + ".bin")

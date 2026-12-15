@@ -119,7 +119,7 @@ offline signer. Never flash or distribute unsigned build inputs.
 ```sh
 BOARD=waveshare-c5-touch-lcd-169
 python3 scripts/build_images.py --open-ota --version "$VERSION" --board "$BOARD" --out "$INPUTS"
-python3 scripts/profile_signing.py sign --profile community --board "$BOARD" --version "$VERSION" --build "build-release-cits-to-go-$BOARD" --out "$COMMUNITY_APPS"
+python3 scripts/profile_signing.py sign --profile community --board "$BOARD" --version "$VERSION" --build "build-release-lanephase-$BOARD" --out "$COMMUNITY_APPS"
 python3 scripts/release_index.py package --fnox --source "$INPUTS" --out "$PACKAGE" --board "$BOARD" --open-ota "$COMMUNITY_APPS"
 ```
 

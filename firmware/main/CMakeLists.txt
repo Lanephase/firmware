@@ -1,39 +1,39 @@
-if(CITS_OPEN_BOARD AND (CONFIG_SECURE_BOOT OR CONFIG_SECURE_FLASH_ENC_ENABLED OR
+if(LP_OPEN_BOARD AND (CONFIG_SECURE_BOOT OR CONFIG_SECURE_FLASH_ENC_ENABLED OR
    NOT CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT OR NOT CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME))
     message(FATAL_ERROR "Open OTA requires software RSA verification without hardware provisioning")
 endif()
-if(CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT AND NOT CITS_OPEN_BOARD)
+if(CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT AND NOT LP_OPEN_BOARD)
     message(FATAL_ERROR "Missing open OTA board identity")
 endif()
 
-if(CONFIG_SECURE_BOOT AND NOT CITS_PRODUCTION_BOARD)
+if(CONFIG_SECURE_BOOT AND NOT LP_PRODUCTION_BOARD)
     message(FATAL_ERROR "Use the production board profile to set the signed OTA identity.")
 endif()
 
 idf_component_register(
-    SRCS "platform.c" "cits_ble.c" "update.c"
+    SRCS "platform.c" "lp_ble.c" "update.c"
     PRIV_REQUIRES efuse mbedtls app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_hw_support
     INCLUDE_DIRS "."
 )
 
-target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,-u,cits_lab_credentials")
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,-u,lp_lab_credentials")
 # Only developer builds contain the isolated laboratory authority client.
 if(NOT CONFIG_SECURE_BOOT AND NOT CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT)
     target_sources(${COMPONENT_LIB} PRIVATE lab_credentials.c)
 endif()
 
-if((CONFIG_CITS_BOARD_WAVESHARE_TOUCH_169 AND NOT cits_board STREQUAL "waveshare-c5-touch-lcd-169") OR
-   (cits_board STREQUAL "waveshare-c5-touch-lcd-169" AND NOT CONFIG_CITS_BOARD_WAVESHARE_TOUCH_169))
+if((CONFIG_LP_BOARD_WAVESHARE_TOUCH_169 AND NOT lp_board STREQUAL "waveshare-c5-touch-lcd-169") OR
+   (lp_board STREQUAL "waveshare-c5-touch-lcd-169" AND NOT CONFIG_LP_BOARD_WAVESHARE_TOUCH_169))
     message(FATAL_ERROR "Display configuration and board profile disagree. Use a fresh build directory.")
 endif()
-if(NOT CONFIG_CITS_RX_ONLY)
+if(NOT CONFIG_LP_RX_ONLY)
     target_sources(${COMPONENT_LIB} PRIVATE tx_custom.c)
 endif()
 
-if(CONFIG_CITS_BOARD_WAVESHARE_TOUCH_169)
+if(CONFIG_LP_BOARD_WAVESHARE_TOUCH_169)
     target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_touch_169.c)
 endif()
-if(CONFIG_CITS_UI)
+if(CONFIG_LP_UI)
     idf_build_get_property(python PYTHON)
     set(catalog_dir "${CMAKE_CURRENT_BINARY_DIR}/ui_catalog")
     file(GLOB translations CONFIGURE_DEPENDS "ui/locales/*.json")
@@ -57,18 +57,18 @@ set(RUST_TARGET "riscv32imac-unknown-none-elf")
 set(RUST_TARGET_DIR "${CMAKE_BINARY_DIR}/rust-target")
 # Larger configured packets need larger async task storage. The default packet
 # bound fits in 16 KiB, covered by the task-layout host test.
-if(CONFIG_CITS_MAX_PACKET_BYTES GREATER 2352)
+if(CONFIG_LP_MAX_PACKET_BYTES GREATER 2352)
     set(TASK_ARENA_BYTES 32768)
 else()
     set(TASK_ARENA_BYTES 16384)
 endif()
-set(RUST_ARCHIVE "${RUST_TARGET_DIR}/${RUST_TARGET}/release/libcits_to_go_firmware.a")
+set(RUST_ARCHIVE "${RUST_TARGET_DIR}/${RUST_TARGET}/release/liblanephase_firmware.a")
 idf_build_get_property(SDKCONFIG SDKCONFIG)
 file(GLOB_RECURSE RUST_SOURCES CONFIGURE_DEPENDS "${RUST_ROOT}/src/*.rs")
 add_custom_command(
     OUTPUT "${RUST_ARCHIVE}"
     COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${RUST_TARGET_DIR}"
-            "CITS_SDKCONFIG=${SDKCONFIG}"
+            "LP_SDKCONFIG=${SDKCONFIG}"
             "EMBASSY_EXECUTOR_TASK_ARENA_SIZE=${TASK_ARENA_BYTES}" ${CARGO} build --locked
             --manifest-path "${RUST_ROOT}/Cargo.toml" --release
             --target "${RUST_TARGET}" --features firmware
@@ -77,7 +77,7 @@ add_custom_command(
     WORKING_DIRECTORY "${RUST_ROOT}"
     VERBATIM
 )
-add_custom_target(cits_rust_build DEPENDS "${RUST_ARCHIVE}")
-add_prebuilt_library(cits_rust "${RUST_ARCHIVE}")
-add_dependencies(cits_rust cits_rust_build)
-target_link_libraries(${COMPONENT_LIB} PRIVATE cits_rust)
+add_custom_target(lp_rust_build DEPENDS "${RUST_ARCHIVE}")
+add_prebuilt_library(lp_rust "${RUST_ARCHIVE}")
+add_dependencies(lp_rust lp_rust_build)
+target_link_libraries(${COMPONENT_LIB} PRIVATE lp_rust)

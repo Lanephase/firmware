@@ -3,7 +3,7 @@
 #include <stdint.h>
 #include <string.h>
 
-#include "cits_ble.h"
+#include "lp_ble.h"
 #include "platform.h"
 #include "ctg1.h"
 #include "esp_ota_ops.h"
@@ -29,7 +29,7 @@ static void cancel_update(void)
 {
     if (update.active) (void)esp_ota_abort(update.handle);
     update.active = false;
-    cits_ui_update(CITS_OTA_INTERRUPTED, 0, 0);
+    lp_ui_update(LP_OTA_INTERRUPTED, 0, 0);
 }
 
 static bool read_identity(const char version[32], uint16_t numbers[3], const char **board)
@@ -71,7 +71,7 @@ static bool is_update_for_board(const esp_app_desc_t *running, const esp_app_des
 }
 
 /* Read-only discovery. Never return the staged identity before reboot. */
-uint8_t cits_platform_identity(uint8_t version[32])
+uint8_t lp_platform_identity(uint8_t version[32])
 {
     esp_app_desc_t running;
     memset(version, 0, 32);
@@ -94,7 +94,7 @@ uint8_t cits_platform_identity(uint8_t version[32])
 
 #if CONFIG_SECURE_BOOT || CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT
 /* Production credentials require a separately qualified security module. */
-uint8_t cits_lab_credentials(uint32_t epoch,uint8_t op,const uint8_t *data,size_t length,uint8_t *out)
+uint8_t lp_lab_credentials(uint32_t epoch,uint8_t op,const uint8_t *data,size_t length,uint8_t *out)
 {
     (void)epoch; (void)op; (void)data; (void)length; (void)out;
     return 8;
@@ -102,19 +102,19 @@ uint8_t cits_lab_credentials(uint32_t epoch,uint8_t op,const uint8_t *data,size_
 #endif
 
 /* Called only on the Embassy executor, like the update state machine. */
-bool cits_update_pending(void)
+bool lp_update_pending(void)
 {
     return update.active || update.staged;
 }
 
-void cits_update_expire(void)
+void lp_update_expire(void)
 {
     if (update.active &&
         (esp_timer_get_time() >= update.deadline ||
-         (!update.usb && !cits_ble_session_ready(update.epoch)))) cancel_update();
+         (!update.usb && !lp_ble_session_ready(update.epoch)))) cancel_update();
 }
 
-int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
+int32_t lp_update_command(bool usb, uint32_t epoch, uint8_t operation,
                             uint32_t value, const uint8_t *data, size_t length)
 {
 #if CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT && CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME
@@ -125,15 +125,15 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
     return ESP_ERR_NOT_SUPPORTED;
 #endif
 
-    cits_update_expire();
-    if (!usb && !cits_ble_session_ready(epoch)) return ESP_ERR_INVALID_STATE;
+    lp_update_expire();
+    if (!usb && !lp_ble_session_ready(epoch)) return ESP_ERR_INVALID_STATE;
     if (update.staged) return ESP_ERR_INVALID_STATE;
 
     if (operation == 1) {
         if (update.active) return ESP_ERR_INVALID_STATE;
         const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
         if (value < 8192 || value % 4096 != 0 || target == NULL || value > target->size ||
-            cits_platform_slot() != target->size) return ESP_ERR_INVALID_SIZE;
+            lp_platform_slot() != target->size) return ESP_ERR_INVALID_SIZE;
         esp_err_t err = esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &update.handle);
         if (err != ESP_OK) return err;
         update.active = true;
@@ -143,7 +143,7 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
         update.expected = value;
         update.received = 0;
         update.deadline = esp_timer_get_time() + 30000000LL;
-        cits_ui_update(CITS_OTA_RECEIVING, 0, value);
+        lp_ui_update(LP_OTA_RECEIVING, 0, value);
         return ESP_OK;
     }
     if (!update.active || update.usb != usb || update.epoch != epoch) return ESP_ERR_INVALID_STATE;
@@ -160,7 +160,7 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
             return err;
         }
         update.received += (uint32_t)length;
-        cits_ui_update(CITS_OTA_RECEIVING, update.received, update.expected);
+        lp_ui_update(LP_OTA_RECEIVING, update.received, update.expected);
         update.deadline = esp_timer_get_time() + 30000000LL;
         return ESP_OK;
     }
@@ -169,10 +169,10 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
     /* Both RSA profiles require ESP-IDF signature verification in esp_ota_end.
      * Only a successful verification can change the next boot slot. */
     update.active = false;
-    cits_ui_update(CITS_OTA_VERIFYING, 0, 0);
+    lp_ui_update(LP_OTA_VERIFYING, 0, 0);
     esp_err_t err = esp_ota_end(update.handle);
     if (err != ESP_OK) {
-        cits_ui_update(CITS_OTA_REJECTED, 0, 0);
+        lp_ui_update(LP_OTA_REJECTED, 0, 0);
         return err;
     }
 
@@ -184,18 +184,18 @@ int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
          candidate.secure_version < running.secure_version ||
          !is_update_for_board(&running, &candidate))) err = ESP_ERR_OTA_VALIDATE_FAILED;
     if (err != ESP_OK) {
-        cits_ui_update(CITS_OTA_REJECTED, 0, 0);
+        lp_ui_update(LP_OTA_REJECTED, 0, 0);
         return err;
     }
-    if (!usb && !cits_ble_session_ready(epoch)) {
-        cits_ui_update(CITS_OTA_INTERRUPTED, 0, 0);
+    if (!usb && !lp_ble_session_ready(epoch)) {
+        lp_ui_update(LP_OTA_INTERRUPTED, 0, 0);
         return ESP_ERR_INVALID_STATE;
     }
     err = esp_ota_set_boot_partition(update.target);
     update.staged = err == ESP_OK;
-#if CONFIG_CITS_UI
-    if (update.staged) cits_ui_track_ota(update.target->subtype);
+#if CONFIG_LP_UI
+    if (update.staged) lp_ui_track_ota(update.target->subtype);
 #endif
-    cits_ui_update(update.staged ? CITS_OTA_STAGED : CITS_OTA_REJECTED, 0, 0);
+    lp_ui_update(update.staged ? LP_OTA_STAGED : LP_OTA_REJECTED, 0, 0);
     return err;
 }

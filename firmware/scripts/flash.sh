@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 if [[ "${1:-}" == --help || "${1:-}" == -h ]]; then
-  echo "Usage: cits-flash PORT [BAUD] (default baud: 921600)"
+  echo "Usage: lp-flash PORT [BAUD] (default baud: 921600)"
   echo "Builds as needed and flashes separate segments, preserving NVS/BLE bonds only on an unchanged layout."
   exit 0
 fi
 if (( $# < 1 || $# > 2 )); then
-  echo "Usage: cits-flash PORT [BAUD]" >&2
+  echo "Usage: lp-flash PORT [BAUD]" >&2
   exit 2
 fi
 port="$1"

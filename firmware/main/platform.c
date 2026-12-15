@@ -4,7 +4,7 @@
 #include "platform.h"
 #include "ctg1.h"
 #include "ble_ingress.h"
-#include "cits_ble.h"
+#include "lp_ble.h"
 #include "tx_custom.h"
 #include "ui/ui.h"
 #include <string.h>
@@ -33,27 +33,27 @@
 #error "Use ESP-IDF 6.1.1; the private radio ABI must be verified before an SDK upgrade"
 #endif
 
-#ifndef CONFIG_CITS_LED_ACTIVE_LOW
-#define CONFIG_CITS_LED_ACTIVE_LOW 0
+#ifndef CONFIG_LP_LED_ACTIVE_LOW
+#define CONFIG_LP_LED_ACTIVE_LOW 0
 #endif
-#ifndef CONFIG_CITS_ANTENNA_EXTERNAL
-#define CONFIG_CITS_ANTENNA_EXTERNAL 0
+#ifndef CONFIG_LP_ANTENNA_EXTERNAL
+#define CONFIG_LP_ANTENNA_EXTERNAL 0
 #endif
 
-#define TAG "cits-rs"
-#define DECODED_MAX (32 + CONFIG_CITS_MAX_PACKET_BYTES + 4)
+#define TAG "lp-rs"
+#define DECODED_MAX (32 + CONFIG_LP_MAX_PACKET_BYTES + 4)
 #define ENCODED_MAX (DECODED_MAX + DECODED_MAX / 254 + 2)
 #define USB_SLOTS 4
 #define CONTROL_RESERVE 2
-#define CITS_EMIT_USB_DROPPED 0x01u
-#define CITS_EMIT_BLE_DROPPED 0x02u
+#define LP_EMIT_USB_DROPPED 0x01u
+#define LP_EMIT_BLE_DROPPED 0x02u
 static TaskHandle_t executor_task, usb_reader_task, usb_writer_task;
 static QueueHandle_t usb_free, usb_capture, usb_control;
-#if !CONFIG_CITS_RX_ONLY
+#if !CONFIG_LP_RX_ONLY
 static QueueHandle_t radio_queue;
 #endif
 static esp_timer_handle_t stats_timer;
-#if CONFIG_CITS_LED_ENABLED
+#if CONFIG_LP_LED_ENABLED
 static esp_timer_handle_t led_timer;
 static _Atomic bool led_active;
 #endif
@@ -63,7 +63,7 @@ static _Atomic uint32_t usb_bytes_total;
 static _Atomic uint32_t usb_capture_packets_total;
 typedef struct { size_t len; bool control; uint8_t bytes[ENCODED_MAX]; } usb_slot_t;
 static usb_slot_t usb_slots[USB_SLOTS];
-#if !CONFIG_CITS_RX_ONLY
+#if !CONFIG_LP_RX_ONLY
 typedef struct {
     const uint8_t *bytes;
     size_t len;
@@ -79,36 +79,36 @@ void phy_11p_set(int enable, int arg);
 
 /* C5 is single-core. Save/restore the interrupt level, including nested calls.
  * These are the same primitives used by the IDF RISC-V critical sections. */
-uint32_t cits_platform_enter(void) { return portSET_INTERRUPT_MASK_FROM_ISR(); }
-void cits_platform_exit(uint32_t state) { portCLEAR_INTERRUPT_MASK_FROM_ISR(state); }
-void cits_platform_wake(void) { if (executor_task) xTaskNotifyGive(executor_task); }
-void cits_platform_wait(void) { (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY); }
-void cits_platform_input_consumed(void) { xTaskNotifyGive(usb_reader_task); }
+uint32_t lp_platform_enter(void) { return portSET_INTERRUPT_MASK_FROM_ISR(); }
+void lp_platform_exit(uint32_t state) { portCLEAR_INTERRUPT_MASK_FROM_ISR(state); }
+void lp_platform_wake(void) { if (executor_task) xTaskNotifyGive(executor_task); }
+void lp_platform_wait(void) { (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY); }
+void lp_platform_input_consumed(void) { xTaskNotifyGive(usb_reader_task); }
 
-#if CONFIG_CITS_LED_ENABLED
+#if CONFIG_LP_LED_ENABLED
 static void led_off(void *arg) {
     (void)arg;
-    gpio_set_level(CONFIG_CITS_LED_GPIO, CONFIG_CITS_LED_ACTIVE_LOW ? 1 : 0);
+    gpio_set_level(CONFIG_LP_LED_GPIO, CONFIG_LP_LED_ACTIVE_LOW ? 1 : 0);
     atomic_store_explicit(&led_active, false, memory_order_release);
 }
-void cits_platform_led(void) {
+void lp_platform_led(void) {
     /* At high packet rates, restarting an esp_timer for every frame adds
      * avoidable timer-queue traffic. One pulse already indicates activity;
      * ignore additional packets until that pulse expires. */
     if (atomic_exchange_explicit(&led_active, true, memory_order_acq_rel)) return;
-    gpio_set_level(CONFIG_CITS_LED_GPIO, CONFIG_CITS_LED_ACTIVE_LOW ? 0 : 1);
-    int64_t timeout = CONFIG_CITS_LED_PULSE_MS * 1000LL;
+    gpio_set_level(CONFIG_LP_LED_GPIO, CONFIG_LP_LED_ACTIVE_LOW ? 0 : 1);
+    int64_t timeout = CONFIG_LP_LED_PULSE_MS * 1000LL;
     if (esp_timer_start_once(led_timer, timeout) != ESP_OK) {
         atomic_store_explicit(&led_active, false, memory_order_release);
     }
 }
 #else
-void cits_platform_led(void) {}
+void lp_platform_led(void) {}
 #endif
 
 static void statistics_tick(void *arg) {
     (void)arg;
-    cits_rs_statistics_tick();
+    lp_rs_statistics_tick();
 }
 
 static void usb_read_task(void *arg) {
@@ -118,13 +118,13 @@ static void usb_read_task(void *arg) {
         /* The IDF driver's USB interrupt wakes this blocked task. No polling. */
         int n = usb_serial_jtag_read_bytes(bytes, sizeof(bytes), portMAX_DELAY);
         if (n <= 0) continue;
-        while (!cits_rs_input(bytes, (size_t)n, true, 0))
+        while (!lp_rs_input(bytes, (size_t)n, true, 0))
             (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
     }
 }
 static bool write_all(const uint8_t *bytes, size_t len) {
     /* One deadline for the whole record, not one timeout per partial write. */
-    const int64_t end = esp_timer_get_time() + CONFIG_CITS_SERIAL_WRITE_TIMEOUT_MS * 1000LL;
+    const int64_t end = esp_timer_get_time() + CONFIG_LP_SERIAL_WRITE_TIMEOUT_MS * 1000LL;
     while (len) {
         int64_t remaining = end - esp_timer_get_time();
         if (remaining <= 0 || !usb_serial_jtag_is_connected()) return false;
@@ -160,32 +160,32 @@ static void usb_write_task(void *arg) {
     }
 }
 
-uint32_t cits_platform_emit(const uint8_t *data, size_t len, bool control, bool usb_only) {
+uint32_t lp_platform_emit(const uint8_t *data, size_t len, bool control, bool usb_only) {
     uint32_t dropped = 0;
-    if (len > ENCODED_MAX) return CITS_EMIT_USB_DROPPED | (usb_only ? 0u : CITS_EMIT_BLE_DROPPED);
+    if (len > ENCODED_MAX) return LP_EMIT_USB_DROPPED | (usb_only ? 0u : LP_EMIT_BLE_DROPPED);
     if (usb_serial_jtag_is_connected()) {
         uint8_t slot;
         /* Capture cannot consume the last two control-response buffers. Only
          * the single Embassy executor produces, so this capacity check is safe. */
         if ((!control && uxQueueMessagesWaiting(usb_free) <= CONTROL_RESERVE) ||
-            xQueueReceive(usb_free, &slot, 0) != pdTRUE) dropped |= CITS_EMIT_USB_DROPPED;
+            xQueueReceive(usb_free, &slot, 0) != pdTRUE) dropped |= LP_EMIT_USB_DROPPED;
         else {
             usb_slots[slot].len = len;
             usb_slots[slot].control = control;
             memcpy(usb_slots[slot].bytes, data, len);
             if (xQueueSend(control ? usb_control : usb_capture, &slot, 0) != pdTRUE) {
                 (void)xQueueSend(usb_free, &slot, 0);
-                dropped |= CITS_EMIT_USB_DROPPED;
+                dropped |= LP_EMIT_USB_DROPPED;
             } else {
                 xTaskNotifyGive(usb_writer_task);
             }
         }
     }
-    if (!usb_only && !cits_ble_write(data, len, control)) dropped |= CITS_EMIT_BLE_DROPPED;
+    if (!usb_only && !lp_ble_write(data, len, control)) dropped |= LP_EMIT_BLE_DROPPED;
     return dropped;
 }
 
-void cits_platform_stats(cits_platform_stats_t *out) {
+void lp_platform_stats(lp_platform_stats_t *out) {
     if (out == NULL) return;
     memset(out, 0, sizeof(*out));
     /* EN 302 663 4.3.2 and TS 102 687 5 require channel measurements.
@@ -203,8 +203,8 @@ void cits_platform_stats(cits_platform_stats_t *out) {
     }
     if (usb_serial_jtag_is_connected()) out->flags |= 1u << 0;
 
-    cits_ble_stats_t ble = {0};
-    cits_ble_get_stats(&ble);
+    lp_ble_stats_t ble = {0};
+    lp_ble_get_stats(&ble);
     out->ble_bytes_total = ble.bytes_total;
     out->ble_notifications_total = ble.notifications_total;
     out->ble_notify_failures_total = ble.notify_failures_total;
@@ -217,19 +217,19 @@ void cits_platform_stats(cits_platform_stats_t *out) {
     out->ble_supervision_timeout = ble.supervision_timeout;
     out->ble_tx_phy = ble.tx_phy;
     out->ble_rx_phy = ble.rx_phy;
-    if (ble.flags & CITS_BLE_STATS_CONNECTED) out->flags |= 1u << 1;
-    if (ble.flags & CITS_BLE_STATS_NOTIFY_ENABLED) out->flags |= 1u << 2;
-    if (ble.flags & CITS_BLE_STATS_SECURED) out->flags |= 1u << 3;
+    if (ble.flags & LP_BLE_STATS_CONNECTED) out->flags |= 1u << 1;
+    if (ble.flags & LP_BLE_STATS_NOTIFY_ENABLED) out->flags |= 1u << 2;
+    if (ble.flags & LP_BLE_STATS_SECURED) out->flags |= 1u << 3;
 }
 
-#if !CONFIG_CITS_RX_ONLY
+#if !CONFIG_LP_RX_ONLY
 /* TS 103 900 6.1.3 and TS 103 300-3 6.2/6.4 require the host service
  * to schedule generation and containers. These opaque records contain no
  * authoritative mobility state. Do not retry, replay or refresh timestamps.
  * A driver result acknowledges submission only, never on-air delivery. */
 static void radio_worker(void *arg) {
     (void)arg;
-    const cits_wifi_tx_rate_config_t rate = {
+    const lp_wifi_tx_rate_config_t rate = {
         .rate = WIFI_PHY_RATE_12M, .phymode = WIFI_PHY_MODE_11A,
         .ersu = false, .dcm = false,
     };
@@ -237,60 +237,60 @@ static void radio_worker(void *arg) {
     for (;;) {
         if (xQueueReceive(radio_queue, &job, portMAX_DELAY) == pdTRUE) {
             if (esp_timer_get_time() >= job.expires_us) {
-                cits_rs_tx_done(ESP_ERR_TIMEOUT);
+                lp_rs_tx_done(ESP_ERR_TIMEOUT);
                 continue;
             }
             // A queued request must still have a live return path at dispatch.
-            if (job.usb ? !usb_serial_jtag_is_connected() : !cits_ble_session_ready(job.epoch)) {
-                cits_rs_tx_done(ESP_ERR_INVALID_STATE);
+            if (job.usb ? !usb_serial_jtag_is_connected() : !lp_ble_session_ready(job.epoch)) {
+                lp_rs_tx_done(ESP_ERR_INVALID_STATE);
                 continue;
             }
-            esp_err_t status = cits_wifi_80211_tx(WIFI_IF_STA, job.bytes,
+            esp_err_t status = lp_wifi_80211_tx(WIFI_IF_STA, job.bytes,
                 (int)job.len, job.seq, &rate, WIFI_BAND_5G, WIFI_BW20, job.expires_us);
-            cits_rs_tx_done(status);
+            lp_rs_tx_done(status);
         }
     }
 }
 #endif
 
-void cits_platform_tx(const uint8_t *bytes, size_t len, bool system_sequence, bool usb,
+void lp_platform_tx(const uint8_t *bytes, size_t len, bool system_sequence, bool usb,
                       uint32_t epoch, int64_t expires_us) {
-#if CONFIG_CITS_RX_ONLY
+#if CONFIG_LP_RX_ONLY
     (void)bytes; (void)len; (void)system_sequence; (void)usb; (void)epoch; (void)expires_us;
-    cits_rs_tx_done(ESP_ERR_NOT_SUPPORTED);
+    lp_rs_tx_done(ESP_ERR_NOT_SUPPORTED);
 #else
     const radio_job_t job = { bytes, len, system_sequence, usb, epoch, expires_us };
-    if (xQueueSend(radio_queue, &job, 0) != pdTRUE) cits_rs_tx_done(ESP_ERR_NO_MEM);
+    if (xQueueSend(radio_queue, &job, 0) != pdTRUE) lp_rs_tx_done(ESP_ERR_NO_MEM);
 #endif
 }
 
 static bool ble_rx(const uint8_t *bytes, size_t len) {
-    return cits_ble_ingest(&ble_discard, bytes, len, cits_ble_epoch());
+    return lp_ble_ingest(&ble_discard, bytes, len, lp_ble_epoch());
 }
-void cits_platform_ble_disconnected(void) {
+void lp_platform_ble_disconnected(void) {
     ble_discard = false;
-    cits_rs_ble_reset();
+    lp_rs_ble_reset();
 }
-void cits_platform_enroll(void) { cits_ble_begin_enrollment(); }
+void lp_platform_enroll(void) { lp_ble_begin_enrollment(); }
 
-extern int32_t cits_update_command(bool usb, uint32_t epoch, uint8_t operation,
+extern int32_t lp_update_command(bool usb, uint32_t epoch, uint8_t operation,
                                    uint32_t value, const uint8_t *data, size_t length);
-extern void cits_update_expire(void);
+extern void lp_update_expire(void);
 
-int32_t cits_platform_update(bool usb, uint32_t epoch, uint8_t operation, uint32_t value,
+int32_t lp_platform_update(bool usb, uint32_t epoch, uint8_t operation, uint32_t value,
                              const uint8_t *data, size_t length)
 {
-    return cits_update_command(usb, epoch, operation, value, data, length);
+    return lp_update_command(usb, epoch, operation, value, data, length);
 }
 
-bool cits_platform_ble_reply(const uint8_t *data, size_t len, uint32_t epoch)
+bool lp_platform_ble_reply(const uint8_t *data, size_t len, uint32_t epoch)
 {
-    return cits_ble_write_reply(data, len, epoch);
+    return lp_ble_write_reply(data, len, epoch);
 }
 
-void cits_platform_update_expire(void) { cits_update_expire(); }
+void lp_platform_update_expire(void) { lp_update_expire(); }
 
-void cits_platform_ui_packets(uint32_t pps) { cits_ui_packets(pps); }
+void lp_platform_ui_packets(uint32_t pps) { lp_ui_packets(pps); }
 
 static void sniffer(void *buf, wifi_promiscuous_pkt_type_t type) {
     const wifi_promiscuous_pkt_t *packet = buf;
@@ -301,7 +301,7 @@ static void sniffer(void *buf, wifi_promiscuous_pkt_type_t type) {
     if (packet->rx_ctrl.sig_len < 4) return;
     size_t len = packet->rx_ctrl.sig_len - 4;
 #endif
-    cits_rs_capture(packet->payload, len, packet->rx_ctrl.timestamp,
+    lp_rs_capture(packet->payload, len, packet->rx_ctrl.timestamp,
                     packet->rx_ctrl.rssi, (uint8_t)type, packet->rx_ctrl.rx_state);
 }
 static esp_err_t wifi_start(void) {
@@ -320,7 +320,7 @@ static esp_err_t wifi_start(void) {
      * or TX power. The configured frequency is a nominal center only. */
     phy_11p_set(1, 0);
     ESP_RETURN_ON_ERROR(esp_wifi_set_channel(140, WIFI_SECOND_CHAN_NONE), TAG, "channel");
-    phy_change_channel(CONFIG_CITS_RX_FREQUENCY_MHZ, 1, 0, 0);
+    phy_change_channel(CONFIG_LP_RX_FREQUENCY_MHZ, 1, 0, 0);
     return ESP_OK;
 }
 static bool ota_pending_verification(void) {
@@ -335,50 +335,50 @@ static void reject_pending_ota(void) {
     esp_restart();
 }
 
-int32_t cits_platform_start(void) {
+int32_t lp_platform_start(void) {
     usb_serial_jtag_driver_config_t usb = { .rx_buffer_size = 1024, .tx_buffer_size = ENCODED_MAX };
     ESP_RETURN_ON_ERROR(usb_serial_jtag_driver_install(&usb), TAG, "USB");
-#if CONFIG_CITS_LED_ENABLED
-    const gpio_config_t led = { .pin_bit_mask = 1ULL << CONFIG_CITS_LED_GPIO, .mode = GPIO_MODE_OUTPUT };
+#if CONFIG_LP_LED_ENABLED
+    const gpio_config_t led = { .pin_bit_mask = 1ULL << CONFIG_LP_LED_GPIO, .mode = GPIO_MODE_OUTPUT };
     ESP_RETURN_ON_ERROR(gpio_config(&led), TAG, "LED");
     led_off(NULL);
-    const esp_timer_create_args_t timer = { .callback = led_off, .name = "cits-led" };
+    const esp_timer_create_args_t timer = { .callback = led_off, .name = "lp-led" };
     ESP_RETURN_ON_ERROR(esp_timer_create(&timer, &led_timer), TAG, "timer");
 #endif
-#if CONFIG_CITS_ANTENNA_SWITCH
-    const gpio_config_t antenna = { .pin_bit_mask = 1ULL << CONFIG_CITS_ANTENNA_SWITCH_GPIO, .mode = GPIO_MODE_OUTPUT };
+#if CONFIG_LP_ANTENNA_SWITCH
+    const gpio_config_t antenna = { .pin_bit_mask = 1ULL << CONFIG_LP_ANTENNA_SWITCH_GPIO, .mode = GPIO_MODE_OUTPUT };
     ESP_RETURN_ON_ERROR(gpio_config(&antenna), TAG, "antenna");
-    ESP_RETURN_ON_ERROR(gpio_set_level(CONFIG_CITS_ANTENNA_SWITCH_GPIO, CONFIG_CITS_ANTENNA_EXTERNAL ? 1 : 0), TAG, "antenna");
+    ESP_RETURN_ON_ERROR(gpio_set_level(CONFIG_LP_ANTENNA_SWITCH_GPIO, CONFIG_LP_ANTENNA_EXTERNAL ? 1 : 0), TAG, "antenna");
 #endif
-    const esp_timer_create_args_t stats = { .callback = statistics_tick, .name = "cits-stats" };
+    const esp_timer_create_args_t stats = { .callback = statistics_tick, .name = "lp-stats" };
     ESP_RETURN_ON_ERROR(esp_timer_create(&stats, &stats_timer), TAG, "stats timer");
     usb_free = xQueueCreate(USB_SLOTS, sizeof(uint8_t));
     usb_capture = xQueueCreate(USB_SLOTS, sizeof(uint8_t));
     usb_control = xQueueCreate(USB_SLOTS, sizeof(uint8_t));
     if (!usb_free || !usb_capture || !usb_control) return ESP_ERR_NO_MEM;
-#if !CONFIG_CITS_RX_ONLY
+#if !CONFIG_LP_RX_ONLY
     radio_queue = xQueueCreate(1, sizeof(radio_job_t));
     if (!radio_queue) return ESP_ERR_NO_MEM;
 #endif
     for (uint8_t i = 0; i < USB_SLOTS; ++i) (void)xQueueSend(usb_free, &i, 0);
     if (xTaskCreate(usb_read_task, "usb-rx", 3072, NULL, 4, &usb_reader_task) != pdPASS ||
         xTaskCreate(usb_write_task, "usb-tx", 3072, NULL, 3, &usb_writer_task) != pdPASS) return ESP_ERR_NO_MEM;
-#if !CONFIG_CITS_RX_ONLY
+#if !CONFIG_LP_RX_ONLY
     if (xTaskCreate(radio_worker, "radio-tx", 4096, NULL, 4, NULL) != pdPASS) return ESP_ERR_NO_MEM;
 #endif
-    ESP_RETURN_ON_ERROR(cits_ble_init(ble_rx), TAG, "BLE");
+    ESP_RETURN_ON_ERROR(lp_ble_init(ble_rx), TAG, "BLE");
     ESP_RETURN_ON_ERROR(esp_timer_start_periodic(stats_timer, 1000000), TAG, "stats start");
     ESP_RETURN_ON_ERROR(wifi_start(), TAG, "Wi-Fi");
     if (ota_pending_verification()) {
         const int64_t deadline = esp_timer_get_time() + 5000000;
-        while (!cits_ble_host_ready() && esp_timer_get_time() < deadline) {
+        while (!lp_ble_host_ready() && esp_timer_get_time() < deadline) {
             vTaskDelay(pdMS_TO_TICKS(20));
         }
-        if (!cits_ble_host_ready() || esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
+        if (!lp_ble_host_ready() || esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
             reject_pending_ota();
             return ESP_FAIL;
         }
-        cits_ui_confirm_ota();
+        lp_ui_confirm_ota();
     }
     return ESP_OK;
 }
@@ -387,22 +387,22 @@ void app_main(void) {
     esp_log_level_set("*", ESP_LOG_NONE);
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_err_t err = nvs_flash_init();
-    cits_ui_start();
+    lp_ui_start();
     if (err != ESP_OK) {
-        cits_ui_pairing_changed((cits_ui_pairing_t){ .link = CITS_LINK_ERROR });
+        lp_ui_pairing_changed((lp_ui_pairing_t){ .link = LP_LINK_ERROR });
         reject_pending_ota();
-        esp_rom_printf("CITS recovery: NVS init failed (%d); storage preserved.\n", (int)err);
+        esp_rom_printf("Lanephase recovery: NVS init failed (%d); storage preserved.\n", (int)err);
         return;
     }
-    cits_ui_check_ota();
-    cits_rs_run();
+    lp_ui_check_ota();
+    lp_rs_run();
 }
 
-bool cits_platform_display(void) { return cits_ui_has_display(); }
+bool lp_platform_display(void) { return lp_ui_has_display(); }
 
 /* Report the running partition table, not a guessed size from the board name.
  * A legacy table is readable but must never qualify for the new update path. */
-uint32_t cits_platform_slot(void)
+uint32_t lp_platform_slot(void)
 {
     const esp_partition_t *a = esp_partition_find_first(ESP_PARTITION_TYPE_APP,
         ESP_PARTITION_SUBTYPE_APP_OTA_0, "ota_0");

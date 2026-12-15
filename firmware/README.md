@@ -20,13 +20,13 @@ matrix against the new release before updating the pins.
 From this folder:
 
 ```sh
-docker build -t cits-to-go-rust .
-docker run --rm -v "$PWD":/project -w /project cits-to-go-rust ./scripts/build.sh
+docker build -t lanephase-rust .
+docker run --rm -v "$PWD":/project -w /project lanephase-rust ./scripts/build.sh
 ```
 
 This runs host tests, formatting and lint checks, builds the Rust RISC-V static
 library and the ESP-IDF application, and merges bootloader, partition table and
-application into `dist/cits-to-go-firmware-rs.bin`. Checksums are in
+application into `dist/lanephase-firmware.bin`. Checksums are in
 `dist/SHA256SUMS`. Docker may create build files owned by root on Linux.
 
 With the **same IDF revision** installed locally:
@@ -60,10 +60,10 @@ A native flake is included for `x86_64-linux` and `aarch64-linux`. Enable Nix's
 
 ```sh
 nix develop
-cits-build
-cits-flash /dev/ttyACM0
+lp-build
+lp-flash /dev/ttyACM0
 # Optional slower serial rate:
-cits-flash /dev/ttyACM0 460800
+lp-flash /dev/ttyACM0 460800
 ```
 
 Or run the same commands without staying in the development shell:
@@ -73,8 +73,8 @@ nix run .#build
 nix run .#flash -- /dev/ttyACM0
 ```
 
-`cits-build` runs the host checks and builds/merges the complete firmware.
-`cits-flash` builds as needed and uses IDF's separate flash segments, preserving
+`lp-build` runs the host checks and builds/merges the complete firmware.
+`lp-flash` builds as needed and uses IDF's separate flash segments, preserving
 NVS/BLE bonds on an unchanged layout. It does not flash the merged image. Select your actual serial
 port and make sure your account can access it (usually the `dialout` or `uucp`
 group on Linux). If automatic reset fails, enter the board's ROM download mode
@@ -88,7 +88,7 @@ checkout, stage the new flake and `nix/` files before invoking Nix so that they
 are included in its source snapshot.
 
 First shell entry requires network access and downloads the SDK/compiler plus
-an isolated Python environment under `${XDG_CACHE_HOME:-~/.cache}/cits-to-go/`.
+an isolated Python environment under `${XDG_CACHE_HOME:-~/.cache}/lanephase/`.
 Every Python package version and accepted artifact hash is in
 `nix/requirements.lock`. The source-only esptool package uses the separately
 pinned setuptools bootstrap, with build isolation disabled to prevent floating
@@ -111,7 +111,7 @@ nix develop
 idf.py -B build-nix/xiao-esp32c5 -D IDF_TARGET=esp32c5 \
   -D "SDKCONFIG=$PWD/build-nix/xiao-esp32c5/sdkconfig" \
   -D 'SDKCONFIG_DEFAULTS=sdkconfig.defaults;boards/xiao-esp32c5.defaults' menuconfig
-cits-build
+lp-build
 ```
 
 The build and flash scripts select ESP32-C5 with `-D IDF_TARGET=esp32c5`, which
@@ -139,8 +139,8 @@ a Linux USB serial device and the Docker image built above:
 
 ```sh
 docker run --rm --device /dev/ttyACM0 -v "$PWD":/project -w /project \
-  -e CITS_BOARD=waveshare-c5-touch-lcd-169 -e CITS_VARIANT=rx-only \
-  cits-to-go-rust ./scripts/flash.sh /dev/ttyACM0
+  -e LP_BOARD=waveshare-c5-touch-lcd-169 -e LP_VARIANT=rx-only \
+  lanephase-rust ./scripts/flash.sh /dev/ttyACM0
 ```
 
 ### Storage and migration
@@ -189,11 +189,11 @@ layout and provisioning prerequisites.
 `images.json` lists the boards and firmwares a release contains. A board is a
 `boards/<id>.defaults` sdkconfig fragment (flash size, LED, antenna switch) on
 top of `sdkconfig.defaults`. Select a board for both building and flashing with
-`CITS_BOARD` (default `xiao-esp32c5`). Each board and variant has a separate
+`LP_BOARD` (default `xiao-esp32c5`). Each board and variant has a separate
 build directory and sdkconfig. Use a distinct path for each profile when
-overriding `CITS_BUILD_DIR`. The board catalog selects the matching OTA layout.
+overriding `LP_BUILD_DIR`. The board catalog selects the matching OTA layout.
 
-| `CITS_BOARD` | Board | Differences | Status |
+| `LP_BOARD` | Board | Differences | Status |
 |---|---|---|---|
 | `xiao-esp32c5` | Seeed XIAO ESP32-C5 | none | tested |
 | `waveshare-c5-zero` | Waveshare ESP32-C5-Zero | 4 MB flash, external antenna on GPIO26, no LED | tested by the PR #37 author |
@@ -202,8 +202,8 @@ overriding `CITS_BUILD_DIR`. The board catalog selects the matching OTA layout.
 | `otm-i5r-r1` | OpenTrafficMap receiver node | no LED (WS2812-type chain) | untested |
 
 ```sh
-CITS_BOARD=waveshare-c5-zero scripts/build.sh
-CITS_BOARD=waveshare-c5-zero scripts/flash.sh /dev/ttyACM0
+LP_BOARD=waveshare-c5-zero scripts/build.sh
+LP_BOARD=waveshare-c5-zero scripts/flash.sh /dev/ttyACM0
 ```
 
 To add a board, create its sdkconfig fragment, add the same ID to
@@ -220,7 +220,7 @@ status from firmware state. The pairing QR encodes `lanephase://`. The app
 needs a handler for that scheme to open its setup flow.
 
 Touch receivers ask for a language before the first local enrollment
-window. The choice is stored as one byte in NVS (namespace `cits-ui`, key
+window. The choice is stored as one byte in NVS (namespace `lp-ui`, key
 `language`, 1 English, 2 German, 3 French, 4 Spanish,
 5 Dutch, 6 European Portuguese, 7 Polish). Missing or invalid values trigger setup.
 Headless receivers start as before. OTA and error screens take priority.
@@ -267,15 +267,15 @@ capture available. The reusable logo source and RGB565 sprite are in
 
 A special-feature firmware is an sdkconfig fragment in `variants/<name>.defaults`
 plus a `firmwares` entry in `images.json`; build it locally with
-`CITS_VARIANT=<name>`. `scripts/build_images.py --version X --out DIR` builds
+`LP_VARIANT=<name>`. `scripts/build_images.py --version X --out DIR` builds
 every image and writes `firmware-manifest.json` (used by the release script).
 
 ## Lab limits and discovery
 
 See the [ETSI audit](ETSI-AUDIT.md) for missing DCC, trust and RF evidence.
-The optional `CITS_VARIANT=rx-only` profile omits the private C-ITS TX adapter
+The optional `LP_VARIANT=rx-only` profile omits the private C-ITS TX adapter
 and rejects requests on both transports. Use an isolated build directory and
-verify `CONFIG_CITS_RX_ONLY=y`. The setting is independent of Secure Boot.
+verify `CONFIG_LP_RX_ONLY=y`. The setting is independent of Secure Boot.
 
 CTG1 v1 type 9 is a 12-byte read-only query with the request ID at offset 8.
 Type 10 returns a 48-byte header with the same ID, an OTA profile byte at
@@ -298,7 +298,7 @@ mutually exclusive. This local backpressure does not implement DCC.
 | Full raw frame capture without FCS | Same C5 `dump_len` path; non-HE fallback subtracts four FCS bytes |
 | RSSI, receive state/type, timestamp, sequence | Same CTG1 type 1 header and CRC-32/IEEE |
 | USB Serial/JTAG stream | IDF interrupt-backed RX, dedicated bounded output worker |
-| BLE UART service | Same service/RX/TX UUIDs and `CITS-to-go` name |
+| BLE UART service | Same service/RX/TX UUIDs, Lanephase advertising name with LP device ID when available |
 | BLE MTU / fast interval | MTU 517, 7.5–15 ms requested interval, client controls PHY request |
 | BLE owner enrollment | One-shot 30-second window on an unpaired boot or on USB request; USB types 4/5 and response unchanged |
 | Persistent owner bond | NimBLE Secure Connections, encrypted RX, encrypted/bonded notifications |
@@ -386,14 +386,14 @@ All storage is finite. Sustained overload can still drop capture frames and
 control responses (including write-without-response BLE input). Every parsed
 request produces a result or admission error, but delivery over a disconnected
 or saturated transport is not guaranteed. Clients should retain its request
-timeout/retry policy. Debugger-visible counters include `CITS_RX_NO_BUFFER`,
-`CITS_RX_TOO_LARGE`, `CITS_BLE_INPUT_DROPS`, `CITS_OUTPUT_DROPS`,
-`CITS_USB_OUTPUT_DROPS`, `CITS_BLE_OUTPUT_DROPS` and the platform
+timeout/retry policy. Debugger-visible counters include `LP_RX_NO_BUFFER`,
+`LP_RX_TOO_LARGE`, `LP_BLE_INPUT_DROPS`, `LP_OUTPUT_DROPS`,
+`LP_USB_OUTPUT_DROPS`, `LP_BLE_OUTPUT_DROPS` and the platform
 `usb_partial_drops`. No textual logs are mixed into the CTG1 byte stream.
 
 ## Configuration and memory
 
-Run `idf.py menuconfig` → **CITS-to-go Configuration**. The original channel,
+Run `idf.py menuconfig` → **Lanephase Configuration**. The original channel,
 pool sizes, packet limit, LED GPIO/polarity/pulse and USB write timeout remain
 available. The old USB read timeout is retained in Kconfig for compatibility but
 is unused: reads now wait indefinitely for driver input.
@@ -413,7 +413,7 @@ is 12 KiB. CMake selects a 32 KiB task arena when packet capacity exceeds 2352
 bytes; the normal task layouts are checked by a host test. Larger pool/packet
 settings consume more SRAM and must be checked against the linked map and
 runtime free heap.
-`build/cits-to-go-firmware-rs.map` is the authoritative link-time memory report.
+`build/lanephase-firmware.map` is the authoritative link-time memory report.
 
 ## Validation
 

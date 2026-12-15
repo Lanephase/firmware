@@ -43,7 +43,7 @@
   ],
   "firmwares": [
     {
-      "id": "cits-to-go",
+      "id": "lanephase",
       "name": "Lanephase Firmware",
       "description": "Lanephase ESP32-C5 receiver firmware for Bluetooth LE and USB.",
       "boards": ["xiao-esp32c5", "waveshare-c5-zero", "waveshare-c5-touch-lcd-169", "joyit-sbc-esp32c5", "otm-i5r-r1"],

@@ -123,11 +123,11 @@ def render(data):
     lines = ["    {"]
     lines.extend(f"        .{k} = {quote(strings[k])}," for k in LABELS)
     for action in ACTIONS:
-        lines.append(f'        .actions[CITS_ACTION_{action.upper()}] = {quote(strings["action." + action])},')
+        lines.append(f'        .actions[LP_ACTION_{action.upper()}] = {quote(strings["action." + action])},')
     for screen, (color, fields) in SCREENS.items():
         values = [f'.{field} = {quote(strings[screen.lower() + "." + field])}' for field in fields.split()]
         for target in ([screen, "NO_DATA"] if screen == "CONNECTED" else [screen]):
-            lines.append(f"        .views[CITS_SCREEN_{target}] = {{ .color = {color}, " + ", ".join(values) + " },")
+            lines.append(f"        .views[LP_SCREEN_{target}] = {{ .color = {color}, " + ", ".join(values) + " },")
     return "\n".join(lines) + "\n    },\n"
 
 

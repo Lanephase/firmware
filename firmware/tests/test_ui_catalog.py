@@ -53,11 +53,11 @@ class CatalogTests(unittest.TestCase):
 #include "model.h"
 #include <assert.h>
 int main(void) {
-    assert(cits_language_decode((const uint8_t *)"af") == 17);
-    assert(cits_language_index(17) == 2);
-    assert(cits_language_at(2) == 17);
-    assert(cits_language_index(3) == -1);
-    assert(cits_language_at(3) == CITS_LANG_UNSET);
+    assert(lp_language_decode((const uint8_t *)"af") == 17);
+    assert(lp_language_index(17) == 2);
+    assert(lp_language_at(2) == 17);
+    assert(lp_language_index(3) == -1);
+    assert(lp_language_at(3) == LP_LANG_UNSET);
 }
 """)
         subprocess.run(["cc", "-I", "tables", "-I", str(ROOT / "main/ui"),

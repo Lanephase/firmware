@@ -18,7 +18,7 @@ class Storage(unittest.TestCase):
                     probe.write_text('include(board_identity.cmake)\ninclude(storage.cmake)\n'
                                      'message("TABLE=${layout}")\n')
                     result = subprocess.run(["cmake", f"-DSDKCONFIG_DEFAULTS=boards/{name}.defaults",
-                                             "-DCITS_PRODUCTION_BOARD=" + (name if factory else ""),
+                                             "-DLP_PRODUCTION_BOARD=" + (name if factory else ""),
                                              "-P", str(probe)], cwd=ROOT, capture_output=True,
                                             text=True, check=True)
                     layout = result.stderr.split("TABLE=")[-1].strip()

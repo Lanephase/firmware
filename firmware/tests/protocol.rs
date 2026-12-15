@@ -1,4 +1,4 @@
-use cits_to_go_firmware::protocol::*;
+use lanephase_firmware::protocol::*;
 
 // Independent wire oracle follows Android's CtgFrameEncoder: build a decoded
 // little-endian record, append CRC-32, then COBS encode. It never generates or
@@ -77,7 +77,7 @@ fn request_survives_every_fragment_boundary() {
                 if let Some(r) = d.push(b) {
                     assert_eq!(
                         parse_record(r, true),
-                        if cits_to_go_firmware::config::RX_ONLY {
+                        if lanephase_firmware::config::RX_ONLY {
                             Request::Reject {
                                 id: 0x78563412,
                                 status: NOT_SUPPORTED,
@@ -359,7 +359,7 @@ fn compact_result_is_per_request_and_keeps_correlation_and_length() {
         let mut request = tx_raw(u32::MAX, &packet);
         request[14..16].copy_from_slice(&flags.to_le_bytes());
         let raw = decode(&frame(request));
-        if cits_to_go_firmware::config::RX_ONLY {
+        if lanephase_firmware::config::RX_ONLY {
             assert_eq!(
                 parse_record(&raw, false),
                 Request::Reject {
@@ -462,7 +462,7 @@ fn receive_only_keeps_queries_but_blocks_radio_requests() {
     let query = decode(&frame(b"CTG1\x01\x09\x0c\x00\x01\0\0\0".to_vec()));
     for usb in [true, false] {
         assert_eq!(parse_record(&query, usb), Request::Identity { id: 1 });
-        if cits_to_go_firmware::config::RX_ONLY {
+        if lanephase_firmware::config::RX_ONLY {
             assert_eq!(
                 parse_record(&tx, usb),
                 Request::Reject {
@@ -547,7 +547,7 @@ fn discovery_profiles_and_layouts() {
                     let writable = slot != 0 && !busy;
                     assert_eq!(
                         allowed & 4 != 0,
-                        writable && !cits_to_go_firmware::config::RX_ONLY
+                        writable && !lanephase_firmware::config::RX_ONLY
                     );
                     assert_eq!(allowed & 8 != 0, writable && authenticated && profile == 0);
                     assert_eq!(allowed & 16 != 0, writable && profile != 0);

@@ -52,7 +52,7 @@ class BuildScripts(unittest.TestCase):
         self.build = self.root / 'build with spaces'
         self.log = self.root / 'calls.jsonl'
         self.env = dict(os.environ, PATH=f'{self.bin}:{os.environ["PATH"]}',
-                        CITS_BUILD_DIR=str(self.build), TEST_CALLS=str(self.log),
+                        LP_BUILD_DIR=str(self.build), TEST_CALLS=str(self.log),
                         CARGO_TARGET_DIR=str(self.build / 'host-target'))
 
     def run_script(self, name, *args):
@@ -87,19 +87,19 @@ class BuildScripts(unittest.TestCase):
         self.assertEqual((self.build / 'unrelated').read_text(), 'keep')
 
     def test_board_selects_defaults_build_dir_and_image_name(self):
-        del self.env['CITS_BUILD_DIR']
-        self.env['CITS_BOARD'] = 'waveshare-c5-zero'
+        del self.env['LP_BUILD_DIR']
+        self.env['LP_BOARD'] = 'waveshare-c5-zero'
         result = self.run_script('build.sh')
         self.assertEqual(result.returncode, 0, result.stderr)
         args = [a for n, a in self.calls() if n == 'idf.py'][0]
         build = self.root / 'build-waveshare-c5-zero'
         self.assertEqual(args[args.index('-B') + 1], str(build))
         self.assertIn('SDKCONFIG_DEFAULTS=sdkconfig.defaults;boards/waveshare-c5-zero.defaults', args)
-        self.assertTrue((self.root / 'dist/cits-to-go-firmware-rs-waveshare-c5-zero.bin').exists())
+        self.assertTrue((self.root / 'dist/lanephase-firmware-waveshare-c5-zero.bin').exists())
 
     def test_shared_build_root_isolates_board_and_variant_configurations(self):
-        del self.env['CITS_BUILD_DIR']
-        self.env['CITS_BUILD_ROOT'] = str(self.root / 'build-nix')
+        del self.env['LP_BUILD_DIR']
+        self.env['LP_BUILD_ROOT'] = str(self.root / 'build-nix')
         (self.root / 'variants' / 'lab.defaults').touch()
         profiles = [
             ('xiao-esp32c5', '', 'xiao-esp32c5'),
@@ -107,7 +107,7 @@ class BuildScripts(unittest.TestCase):
             ('waveshare-c5-touch-lcd-169', 'lab', 'waveshare-c5-touch-lcd-169+lab'),
         ]
         for board, variant, _ in profiles:
-            self.env.update(CITS_BOARD=board, CITS_VARIANT=variant)
+            self.env.update(LP_BOARD=board, LP_VARIANT=variant)
             result = self.run_script('flash.sh', '/dev/ttyACM0')
             self.assertEqual(result.returncode, 0, result.stderr)
         calls = [args for name, args in self.calls() if name == 'idf.py']
@@ -122,7 +122,7 @@ class BuildScripts(unittest.TestCase):
 
     def test_unknown_board_fails_without_invoking_tools(self):
         for board in ('nope', '../x', 'UPPER'):
-            self.env['CITS_BOARD'] = board
+            self.env['LP_BOARD'] = board
             result = self.run_script('flash.sh', '/dev/ttyACM0')
             self.assertEqual(result.returncode, 2)
             self.assertIn('xiao-esp32c5', result.stderr)
@@ -130,18 +130,18 @@ class BuildScripts(unittest.TestCase):
 
     def test_unsigned_ota_inputs_cannot_be_flashed(self):
         for profile in ("open-ota", "production"):
-            self.env["CITS_VARIANT"] = profile
+            self.env["LP_VARIANT"] = profile
             result = self.run_script("flash.sh", "/dev/ttyACM0")
             self.assertEqual(result.returncode, 2)
             self.assertIn("Sign the application offline", result.stderr)
             self.assertFalse(self.log.exists())
 
     def test_open_profile_sets_board_identity(self):
-        self.env.update(CITS_VARIANT="open-ota", CITS_BOARD="waveshare-c5-touch-lcd-169")
+        self.env.update(LP_VARIANT="open-ota", LP_BOARD="waveshare-c5-touch-lcd-169")
         result = self.run_script("build.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         args = next(args for name, args in self.calls() if name == "idf.py")
-        self.assertIn("CITS_OPEN_BOARD=waveshare-c5-touch-lcd-169", args)
+        self.assertIn("LP_OPEN_BOARD=waveshare-c5-touch-lcd-169", args)
         self.assertFalse(any(name == "esptool" for name, _ in self.calls()))
 
     def test_bad_flash_arguments_do_not_invoke_idf(self):

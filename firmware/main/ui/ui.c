@@ -1,6 +1,6 @@
 #include "ui.h"
 #include "display.h"
-#include "cits_ble.h"
+#include "lp_ble.h"
 
 #include <inttypes.h>
 #include <stdatomic.h>
@@ -21,26 +21,26 @@ enum {
     MUTED = 0xa9bdb1, LIME = 0xc9f467, MINT = 0x78e4af, AMBER = 0xffcf73, RED = 0xff8e86,
     WIDTH = 240, HEIGHT = 280, QR_VERSION = 6, QR_MARGIN = 4,
 };
-static const char *OTA_NAMESPACE = "cits-ui";
+static const char *UI_NAMESPACE = "lp-ui";
 static const char *OTA_CANDIDATE = "ota-slot";
 static const char PAIR_URL[] = "lanephase://";
 extern const uint8_t logo_pixels[] asm("_binary_lanephase_mark_rgb565_start");
 
 static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
-static cits_ui_state_t live;
+static lp_ui_state_t live;
 static _Atomic bool display_ready;
 static _Atomic bool touch_ready;
-static _Atomic cits_language_t requested_language;
-static cits_language_t language, persisted_language;
+static _Atomic lp_language_t requested_language;
+static lp_language_t language, persisted_language;
 
-bool cits_ui_needs_language(void)
+bool lp_ui_needs_language(void)
 {
-    return cits_ui_has_touch() && atomic_load(&requested_language) == CITS_LANG_UNSET;
+    return lp_ui_has_touch() && atomic_load(&requested_language) == LP_LANG_UNSET;
 }
 
-void cits_ui_set_language(cits_language_t value)
+void lp_ui_set_language(lp_language_t value)
 {
-    if (cits_language_index(value) >= 0) atomic_store(&requested_language, value);
+    if (lp_language_index(value) >= 0) atomic_store(&requested_language, value);
 }
 
 // LVGL owns flash access for the preference. Never block the NimBLE host.
@@ -48,9 +48,9 @@ static void load_language(void)
 {
     nvs_handle_t nvs;
     uint8_t value = 0;
-    if (nvs_open(OTA_NAMESPACE, NVS_READONLY, &nvs) == ESP_OK) {
+    if (nvs_open(UI_NAMESPACE, NVS_READONLY, &nvs) == ESP_OK) {
         if (nvs_get_u8(nvs, "language", &value) == ESP_OK &&
-            (cits_language_index(value) >= 0)) persisted_language = value;
+            (lp_language_index(value) >= 0)) persisted_language = value;
         nvs_close(nvs);
     }
     atomic_store(&requested_language, persisted_language);
@@ -60,21 +60,21 @@ static void save_language(void)
 {
     if (!language || language == persisted_language) return;
     nvs_handle_t nvs;
-    if (nvs_open(OTA_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) return;
+    if (nvs_open(UI_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) return;
     if (nvs_set_u8(nvs, "language", language) == ESP_OK && nvs_commit(nvs) == ESP_OK)
         persisted_language = language;
     nvs_close(nvs);
 }
 /* All LVGL objects and navigation are owned by the LVGL task. */
 static struct {
-    cits_ui_display_t board;
+    lp_ui_display_t board;
     lv_obj_t *screen, *line[3], *progress;
     lv_draw_buf_t *qr_buffer;
     lv_image_dsc_t logo;
     bool details, drawn, dimmed, suppress_touch;
     uint32_t last_touch_ms;
     lv_indev_read_cb_t original_touch_read;
-    cits_ui_screen_t active;
+    lp_ui_screen_t active;
     unsigned scale;
     int x_offset, y_offset;
     char device[12], version[32];
@@ -88,8 +88,8 @@ struct view {
 struct translation {
     const char *prompt, *firmware, *board, *pair, *keep_on, *boot;
     const char *select_device, *passcode, *reception, *duration, *rx, *rate, *no_radio;
-    const char *actions[CITS_ACTION_RESTART + 1];
-    struct view views[CITS_SCREEN_LANGUAGE + 1];
+    const char *actions[LP_ACTION_RESTART + 1];
+    struct view views[LP_SCREEN_LANGUAGE + 1];
 };
 
 #include "translations.inc"
@@ -100,52 +100,52 @@ static uint32_t now_ms(void)
     return (uint32_t)(esp_timer_get_time() / 1000);
 }
 
-static cits_ui_state_t snapshot(void)
+static lp_ui_state_t snapshot(void)
 {
     portENTER_CRITICAL(&state_lock);
-    cits_ui_state_t result = live;
+    lp_ui_state_t result = live;
     portEXIT_CRITICAL(&state_lock);
     return result;
 }
 
-bool cits_ui_has_display(void) { return atomic_load(&display_ready); }
-bool cits_ui_has_touch(void) { return atomic_load(&touch_ready); }
+bool lp_ui_has_display(void) { return atomic_load(&display_ready); }
+bool lp_ui_has_touch(void) { return atomic_load(&touch_ready); }
 
-void cits_ui_pairing_changed(cits_ui_pairing_t state)
+void lp_ui_pairing_changed(lp_ui_pairing_t state)
 {
-    if (!cits_ui_has_display()) return;
+    if (!lp_ui_has_display()) return;
     uint32_t now = now_ms();
     portENTER_CRITICAL(&state_lock);
-    if (state.link == CITS_LINK_CONNECTED && live.pairing.link != CITS_LINK_CONNECTED) {
+    if (state.link == LP_LINK_CONNECTED && live.pairing.link != LP_LINK_CONNECTED) {
         live.connected_since_ms = now;
     }
     live.pairing = state;
     portEXIT_CRITICAL(&state_lock);
 }
 
-void cits_ui_packets(uint32_t pps)
+void lp_ui_packets(uint32_t pps)
 {
-    if (!cits_ui_has_display()) return;
+    if (!lp_ui_has_display()) return;
     portENTER_CRITICAL(&state_lock);
     live.packets_per_second = pps;
     portEXIT_CRITICAL(&state_lock);
 }
 
-void cits_ui_update(cits_ui_ota_t state, uint32_t received, uint32_t total)
+void lp_ui_update(lp_ui_ota_t state, uint32_t received, uint32_t total)
 {
-    if (!cits_ui_has_display()) return;
-    uint8_t percent = cits_ui_progress(received, total);
+    if (!lp_ui_has_display()) return;
+    uint8_t percent = lp_ui_progress(received, total);
     portENTER_CRITICAL(&state_lock);
     live.ota = state;
     live.ota_percent = percent;
     portEXIT_CRITICAL(&state_lock);
 }
 
-void cits_ui_track_ota(uint8_t subtype)
+void lp_ui_track_ota(uint8_t subtype)
 {
-    if (!cits_ui_has_display()) return;
+    if (!lp_ui_has_display()) return;
     nvs_handle_t nvs;
-    if (nvs_open(OTA_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) return;
+    if (nvs_open(UI_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) return;
     if (nvs_set_u8(nvs, OTA_CANDIDATE, subtype) == ESP_OK) (void)nvs_commit(nvs);
     nvs_close(nvs);
 }
@@ -153,22 +153,22 @@ void cits_ui_track_ota(uint8_t subtype)
 static void clear_candidate(void)
 {
     nvs_handle_t nvs;
-    if (nvs_open(OTA_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) return;
+    if (nvs_open(UI_NAMESPACE, NVS_READWRITE, &nvs) != ESP_OK) return;
     if (nvs_erase_key(nvs, OTA_CANDIDATE) == ESP_OK) (void)nvs_commit(nvs);
     nvs_close(nvs);
 }
 
-void cits_ui_check_ota(void)
+void lp_ui_check_ota(void)
 {
-    if (!cits_ui_has_display()) return;
+    if (!lp_ui_has_display()) return;
     const esp_partition_t *running = esp_ota_get_running_partition();
     esp_ota_img_states_t state;
     if (esp_ota_get_state_partition(running, &state) == ESP_OK && state == ESP_OTA_IMG_PENDING_VERIFY) {
-        cits_ui_update(CITS_OTA_BOOTING, 0, 0);
+        lp_ui_update(LP_OTA_BOOTING, 0, 0);
         return;
     }
     nvs_handle_t nvs;
-    if (nvs_open(OTA_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) return;
+    if (nvs_open(UI_NAMESPACE, NVS_READONLY, &nvs) != ESP_OK) return;
     uint8_t subtype;
     esp_err_t found = nvs_get_u8(nvs, OTA_CANDIDATE, &subtype);
     nvs_close(nvs);
@@ -177,16 +177,16 @@ void cits_ui_check_ota(void)
     if (candidate && candidate->address != running->address &&
         esp_ota_get_state_partition(candidate, &state) == ESP_OK &&
         (state == ESP_OTA_IMG_ABORTED || state == ESP_OTA_IMG_INVALID)) {
-        cits_ui_update(CITS_OTA_ROLLBACK, 0, 0);
+        lp_ui_update(LP_OTA_ROLLBACK, 0, 0);
     }
     clear_candidate();
 }
 
-void cits_ui_confirm_ota(void)
+void lp_ui_confirm_ota(void)
 {
-    if (!cits_ui_has_display()) return;
+    if (!lp_ui_has_display()) return;
     clear_candidate();
-    cits_ui_update(CITS_OTA_IDLE, 0, 0);
+    lp_ui_update(LP_OTA_IDLE, 0, 0);
 }
 
 static int unit(int n) { return (n * (int)ui.scale + 500) / 1000; }
@@ -277,34 +277,34 @@ static void header(uint32_t color)
 
 static void click(lv_event_t *event)
 {
-    cits_ui_action_t action = (cits_ui_action_t)(uintptr_t)lv_event_get_user_data(event);
-    cits_ui_state_t state = snapshot();
-    if (action != cits_ui_action(cits_ui_screen(&state, ui.details, now_ms()), ui.board.touch)) return;
+    lp_ui_action_t action = (lp_ui_action_t)(uintptr_t)lv_event_get_user_data(event);
+    lp_ui_state_t state = snapshot();
+    if (action != lp_ui_action(lp_ui_screen(&state, ui.details, now_ms()), ui.board.touch)) return;
     switch (action) {
-        case CITS_ACTION_INFO:
+        case LP_ACTION_INFO:
             ui.details = true;
-            if (state.ota >= CITS_OTA_REJECTED) cits_ui_update(CITS_OTA_IDLE, 0, 0);
+            if (state.ota >= LP_OTA_REJECTED) lp_ui_update(LP_OTA_IDLE, 0, 0);
             break;
-        case CITS_ACTION_BACK: ui.details = false; break;
-        case CITS_ACTION_PAIR: cits_ble_touch_enrollment(true); break;
-        case CITS_ACTION_CANCEL_PAIR: cits_ble_touch_enrollment(false); break;
-        case CITS_ACTION_RESTART: if (state.ota == CITS_OTA_STAGED) esp_restart(); break;
-        case CITS_ACTION_NONE: break;
+        case LP_ACTION_BACK: ui.details = false; break;
+        case LP_ACTION_PAIR: lp_ble_touch_enrollment(true); break;
+        case LP_ACTION_CANCEL_PAIR: lp_ble_touch_enrollment(false); break;
+        case LP_ACTION_RESTART: if (state.ota == LP_OTA_STAGED) esp_restart(); break;
+        case LP_ACTION_NONE: break;
     }
 }
 
-static void button(cits_ui_screen_t screen, bool touch)
+static void button(lp_ui_screen_t screen, bool touch)
 {
-    cits_ui_action_t action = cits_ui_action(screen, touch);
+    lp_ui_action_t action = lp_ui_action(screen, touch);
     if (!action) return;
-    bool pairing = screen == CITS_SCREEN_PAIRING;
+    bool pairing = screen == LP_SCREEN_PAIRING;
     int y = pairing ? 214 : 208;
     lv_obj_t *target = box(12, y, 216, 64, 10, pairing ? INK : SURFACE);
     lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(target, click, LV_EVENT_CLICKED, (void *)(uintptr_t)action);
     lv_obj_set_style_bg_color(target, lv_color_hex(DIVIDER), LV_STATE_PRESSED);
     if (pairing) box(12, 222, 216, 48, 10, SURFACE);
-    const char *title = screen == CITS_SCREEN_READY ? copy->pair : copy->actions[action];
+    const char *title = screen == LP_SCREEN_READY ? copy->pair : copy->actions[action];
     label(12, pairing ? 236 : 229, 216, 20, TEXT, LV_TEXT_ALIGN_CENTER, title);
 }
 
@@ -349,13 +349,13 @@ static void finish_notice(void)
 
 static void choose_language(lv_event_t *event)
 {
-    if (!cits_ui_needs_language()) return;
+    if (!lp_ui_needs_language()) return;
     lv_obj_t *roller = lv_event_get_user_data(event);
-    cits_language_t id = cits_language_at(lv_roller_get_selected(roller));
+    lp_language_t id = lp_language_at(lv_roller_get_selected(roller));
     if (!id) return;
-    cits_ui_set_language(id);
-#if CONFIG_CITS_AUTO_PAIR_UNOWNED
-    if (snapshot().pairing.link == CITS_LINK_READY) cits_ble_touch_enrollment(true);
+    lp_ui_set_language(id);
+#if CONFIG_LP_AUTO_PAIR_UNOWNED
+    if (snapshot().pairing.link == LP_LINK_READY) lp_ble_touch_enrollment(true);
 #endif
 }
 
@@ -393,7 +393,7 @@ static void draw_languages(void)
     label(12, 228, 216, 20, INK, LV_TEXT_ALIGN_CENTER, "OK");
 }
 
-static void draw(cits_ui_screen_t screen, const cits_ui_state_t *state)
+static void draw(lp_ui_screen_t screen, const lp_ui_state_t *state)
 {
     lv_obj_clean(ui.screen);
     if (ui.qr_buffer) lv_draw_buf_destroy(ui.qr_buffer);
@@ -401,19 +401,19 @@ static void draw(cits_ui_screen_t screen, const cits_ui_state_t *state)
     memset(ui.line, 0, sizeof(ui.line));
     ui.progress = NULL;
     const struct view *view = &copy->views[screen];
-    if (screen == CITS_SCREEN_LANGUAGE) {
+    if (screen == LP_SCREEN_LANGUAGE) {
         header(LIME);
         draw_languages();
         return;
     }
-    if (screen == CITS_SCREEN_BOOT) {
+    if (screen == LP_SCREEN_BOOT) {
         logo(48, 70, 144);
         label(12, 160, 216, 36, TEXT, LV_TEXT_ALIGN_CENTER, "Lanephase");
         label(12, 201, 216, 16, MUTED, LV_TEXT_ALIGN_CENTER, copy->boot);
         return;
     }
-    header(screen == CITS_SCREEN_INFO && state->pairing.link == CITS_LINK_CONNECTED ? MINT : view->color);
-    label(12, screen == CITS_SCREEN_PAIRING ? 34 : 43, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, view->heading);
+    header(screen == LP_SCREEN_INFO && state->pairing.link == LP_LINK_CONNECTED ? MINT : view->color);
+    label(12, screen == LP_SCREEN_PAIRING ? 34 : 43, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, view->heading);
     if (view->caption) label(12, 81, 216, 16, view->color, LV_TEXT_ALIGN_LEFT, view->caption);
     if (view->title) {
         box(12, 111, 216, 82, 9, SURFACE);
@@ -422,7 +422,7 @@ static void draw(cits_ui_screen_t screen, const cits_ui_state_t *state)
               view->body ? view->body : ui.version);
     }
     switch (screen) {
-        case CITS_SCREEN_PAIRING:
+        case LP_SCREEN_PAIRING:
             if (!qr_code()) {
                 label(12, 72, 125, 16, MUTED, LV_TEXT_ALIGN_LEFT, copy->select_device);
             }
@@ -442,20 +442,20 @@ static void draw(cits_ui_screen_t screen, const cits_ui_state_t *state)
             }
             lv_label_set_long_mode(ui.line[2], LV_LABEL_LONG_CLIP);
             break;
-        case CITS_SCREEN_USB_OPEN:
+        case LP_SCREEN_USB_OPEN:
             ui.line[0] = label(12, 210, 216, 24, MUTED, LV_TEXT_ALIGN_LEFT, "");
             break;
-        case CITS_SCREEN_CONNECTED:
-        case CITS_SCREEN_NO_DATA:
+        case LP_SCREEN_CONNECTED:
+        case LP_SCREEN_NO_DATA:
             box(12, 103, 216, 46, 9, SURFACE);
             box(12, 155, 216, 46, 9, SURFACE);
             label(24, 109, 192, 12, MUTED, LV_TEXT_ALIGN_LEFT, copy->reception);
             label(24, 161, 192, 12, MUTED, LV_TEXT_ALIGN_LEFT, copy->duration);
-            ui.line[0] = label(24, 125, 192, 20, screen == CITS_SCREEN_CONNECTED ? LIME : TEXT,
+            ui.line[0] = label(24, 125, 192, 20, screen == LP_SCREEN_CONNECTED ? LIME : TEXT,
                                LV_TEXT_ALIGN_LEFT, "");
             ui.line[1] = label(24, 177, 192, 20, TEXT, LV_TEXT_ALIGN_LEFT, "");
             break;
-        case CITS_SCREEN_INFO:
+        case LP_SCREEN_INFO:
             box(12, 80, 216, 114, 9, SURFACE);
             label(24, 91, 78, 14, MUTED, LV_TEXT_ALIGN_LEFT, copy->firmware);
             label(105, 91, 109, 14, TEXT, LV_TEXT_ALIGN_RIGHT, ui.version);
@@ -466,18 +466,18 @@ static void draw(cits_ui_screen_t screen, const cits_ui_state_t *state)
             label(24, 161, 78, 14, MUTED, LV_TEXT_ALIGN_LEFT, copy->rx);
             ui.line[0] = label(104, 161, 110, 14, TEXT, LV_TEXT_ALIGN_RIGHT, "");
             break;
-        case CITS_SCREEN_RECEIVING:
+        case LP_SCREEN_RECEIVING:
             ui.line[0] = label(12, 109, 216, 44, TEXT, LV_TEXT_ALIGN_LEFT, "");
             box(12, 173, 216, 8, 4, DIVIDER);
             ui.progress = box(12, 173, 1, 8, 4, LIME);
             finish_notice();
             break;
-        case CITS_SCREEN_VERIFYING: finish_notice(); break;
+        case LP_SCREEN_VERIFYING: finish_notice(); break;
         default: break;
     }
     bool touch = ui.board.touch;
-    if (screen == CITS_SCREEN_READY || screen == CITS_SCREEN_EXPIRED || screen == CITS_SCREEN_FAILED ||
-        screen == CITS_SCREEN_PAIRING) touch = touch && state->pairing.local_pairing;
+    if (screen == LP_SCREEN_READY || screen == LP_SCREEN_EXPIRED || screen == LP_SCREEN_FAILED ||
+        screen == LP_SCREEN_PAIRING) touch = touch && state->pairing.local_pairing;
     button(screen, touch);
 }
 
@@ -512,18 +512,18 @@ static void touch_read(lv_indev_t *input, lv_indev_data_t *data)
 static void refresh(lv_timer_t *timer)
 {
     (void)timer;
-    const cits_ui_state_t state = snapshot();
+    const lp_ui_state_t state = snapshot();
     const uint32_t now = now_ms();
-    cits_language_t next = atomic_load(&requested_language);
+    lp_language_t next = atomic_load(&requested_language);
     if (language != next) {
-        int index = cits_language_index(next);
+        int index = lp_language_index(next);
         copy = &translations[index < 0 ? 0 : index];
         language = next;
         ui.drawn = false;
         save_language();
     }
-    cits_ui_screen_t screen = cits_ui_screen(&state, ui.details, now);
-    screen = cits_ui_first_run(screen, cits_ui_needs_language());
+    lp_ui_screen_t screen = lp_ui_screen(&state, ui.details, now);
+    screen = lp_ui_first_run(screen, lp_ui_needs_language());
     if (!ui.drawn || screen != ui.active) {
         ui.last_touch_ms = now;
         brighten();
@@ -531,9 +531,9 @@ static void refresh(lv_timer_t *timer)
         ui.active = screen;
         draw(screen, &state);
     }
-    bool idle_screen = screen == CITS_SCREEN_CONNECTED || screen == CITS_SCREEN_NO_DATA ||
-                       screen == CITS_SCREEN_READY || screen == CITS_SCREEN_WAITING ||
-                       screen == CITS_SCREEN_INFO;
+    bool idle_screen = screen == LP_SCREEN_CONNECTED || screen == LP_SCREEN_NO_DATA ||
+                       screen == LP_SCREEN_READY || screen == LP_SCREEN_WAITING ||
+                       screen == LP_SCREEN_INFO;
     if (idle_screen && ui.board.touch && ui.board.set_brightness && !ui.dimmed &&
         now - ui.last_touch_ms >= 30000u) {
         ui.board.set_brightness(25);
@@ -541,23 +541,23 @@ static void refresh(lv_timer_t *timer)
     }
     char value[32];
     switch (screen) {
-        case CITS_SCREEN_PAIRING: {
+        case LP_SCREEN_PAIRING: {
             snprintf(value, sizeof(value), "%03" PRIu32, state.pairing.passkey / 1000u);
             set_line(0, value);
             snprintf(value, sizeof(value), "%03" PRIu32, state.pairing.passkey % 1000u);
             set_line(1, value);
-            uint32_t seconds = cits_ui_seconds_left(now, state.pairing.deadline_ms);
+            uint32_t seconds = lp_ui_seconds_left(now, state.pairing.deadline_ms);
             snprintf(value, sizeof(value), "00:%02" PRIu32, seconds);
             set_line(2, value);
             break;
         }
-        case CITS_SCREEN_USB_OPEN:
+        case LP_SCREEN_USB_OPEN:
             snprintf(value, sizeof(value), "00:%02" PRIu32,
-                     cits_ui_seconds_left(now, state.pairing.deadline_ms));
+                     lp_ui_seconds_left(now, state.pairing.deadline_ms));
             set_line(0, value);
             break;
-        case CITS_SCREEN_CONNECTED:
-        case CITS_SCREEN_NO_DATA: {
+        case LP_SCREEN_CONNECTED:
+        case LP_SCREEN_NO_DATA: {
             if (state.packets_per_second) {
                 snprintf(value, sizeof(value), "%" PRIu32 " %s", state.packets_per_second,
                          state.packets_per_second > 999999 ? "/s" : copy->rate);
@@ -569,12 +569,12 @@ static void refresh(lv_timer_t *timer)
             set_line(1, value);
             break;
         }
-        case CITS_SCREEN_INFO:
+        case LP_SCREEN_INFO:
             snprintf(value, sizeof(value), "%" PRIu32 " %s", state.packets_per_second,
                      state.packets_per_second > 9999 ? "/s" : copy->rate);
             set_line(0, value);
             break;
-        case CITS_SCREEN_RECEIVING:
+        case LP_SCREEN_RECEIVING:
             snprintf(value, sizeof(value), "%u %%", (unsigned)state.ota_percent);
             set_line(0, value);
             if (ui.progress) {
@@ -587,9 +587,9 @@ static void refresh(lv_timer_t *timer)
     }
 }
 
-void cits_ui_start(void)
+void lp_ui_start(void)
 {
-    if (cits_ui_board_init(&ui.board) != ESP_OK || !lvgl_port_lock(1000)) {
+    if (lp_ui_board_init(&ui.board) != ESP_OK || !lvgl_port_lock(1000)) {
         esp_rom_printf("Lanephase: display unavailable; receiver will start without UI.\n");
         return;
     }
@@ -611,7 +611,7 @@ void cits_ui_start(void)
         .data_size = 144 * 92 * 2,
         .data = logo_pixels,
     };
-    if (!cits_ble_short_id(ui.device)) strcpy(ui.device, "Lanephase");
+    if (!lp_ble_short_id(ui.device)) strcpy(ui.device, "Lanephase");
     snprintf(ui.version, sizeof(ui.version), "v%.24s", esp_app_get_description()->version);
     char *suffix = strchr(ui.version, '@');
     if (suffix) *suffix = '\0';

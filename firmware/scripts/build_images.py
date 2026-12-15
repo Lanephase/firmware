@@ -13,18 +13,15 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_BOARD = "xiao-esp32c5"
-DEFAULT_FIRMWARE = "cits-to-go"
+DEFAULT_FIRMWARE = "lanephase"
 MANIFEST_NAME = "firmware-manifest.json"
 SCHEMA = 1
 
 
 def image_file_name(firmware, board, version):
-    """The XIAO standard image keeps its historical name so installed apps still find it."""
-    if firmware == DEFAULT_FIRMWARE and board == DEFAULT_BOARD:
-        return f"CITS-to-go-firmware-v{version}.bin"
+    """Include the board in every distributable firmware filename."""
     parts = [] if firmware == DEFAULT_FIRMWARE else [firmware]
-    return "-".join(["CITS-to-go-firmware", *parts, board]) + f"-v{version}.bin"
+    return "-".join(["lanephase-firmware", *parts, board]) + f"-v{version}.bin"
 
 
 def plan(catalog, version):
@@ -78,7 +75,7 @@ def build(job, out, open_ota=False):
     extra = []
     if open_ota:
         defaults.append("variants/open-ota.defaults")
-        extra = ["-D", f"CITS_OPEN_BOARD={board}"]
+        extra = ["-D", f"LP_OPEN_BOARD={board}"]
     subprocess.run(["idf.py", *extra, "-B", str(build_dir), "-D", "IDF_TARGET=esp32c5",
                     "-D", f"SDKCONFIG={build_dir}/sdkconfig",
                     "-D", f"SDKCONFIG_DEFAULTS={';'.join(defaults)}", "build"],
@@ -91,11 +88,11 @@ def merge(job, out, build_dir, open_ota):
     if open_ota:
         check_sdkconfig(build_dir / "sdkconfig", [ROOT / "variants/open-ota.defaults"])
         actual = set((build_dir / "sdkconfig").read_text().splitlines())
-        required = {"CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_CITS_AUTO_PAIR_UNOWNED=y",
+        required = {"CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_LP_AUTO_PAIR_UNOWNED=y",
                     "# CONFIG_SECURE_FLASH_ENC_ENABLED is not set", "CONFIG_SECURE_SIGNED_ON_UPDATE=y"}
         if not required <= actual:
             raise SystemExit(f"Invalid signed-open configuration: {sorted(required - actual)}")
-        app = (build_dir / "cits-to-go-firmware-rs.bin").read_bytes()
+        app = (build_dir / "lanephase-firmware.bin").read_bytes()
         (out / (job["board"]["id"] + ".unsigned.bin")).write_bytes(app)
     target = out / job["file"]
     subprocess.run(["esptool", "--chip", "esp32c5", "merge-bin", "--format", "raw",

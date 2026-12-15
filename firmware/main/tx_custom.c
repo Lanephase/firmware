@@ -43,19 +43,19 @@ typedef struct {
     uint32_t field_3c;
     uint32_t field_40;
     uint32_t field_44;
-} cits_eb_txdesc_t;
+} lp_eb_txdesc_t;
 
 typedef struct {
     uint32_t field_40;
     uint8_t *buf;
     uint32_t field_48;
     uint32_t field_4c;
-} cits_middle_data_t;
+} lp_middle_data_t;
 
 typedef struct {
     uint32_t field_0;
-    cits_middle_data_t *ds_head;
-    cits_middle_data_t *ds_tail;
+    lp_middle_data_t *ds_head;
+    lp_middle_data_t *ds_tail;
     uint16_t field_c;
     uint16_t field_e;
     uint32_t extra_data_start;
@@ -74,15 +74,15 @@ typedef struct {
     uint8_t padding_2d[3];
     uint32_t field_30;
     uint32_t next_free;
-    cits_eb_txdesc_t *txdesc;
+    lp_eb_txdesc_t *txdesc;
     uint16_t field_3c;
     uint8_t field_3e;
     uint8_t field_3f;
-} cits_ebuf_t;
+} lp_ebuf_t;
 
-_Static_assert(sizeof(cits_eb_txdesc_t) == 0x48, "ESP-IDF txdesc layout changed");
-_Static_assert(sizeof(cits_middle_data_t) == 0x10, "ESP-IDF middle-data layout changed");
-_Static_assert(sizeof(cits_ebuf_t) == 0x40, "ESP-IDF ebuf layout changed");
+_Static_assert(sizeof(lp_eb_txdesc_t) == 0x48, "ESP-IDF txdesc layout changed");
+_Static_assert(sizeof(lp_middle_data_t) == 0x10, "ESP-IDF middle-data layout changed");
+_Static_assert(sizeof(lp_ebuf_t) == 0x40, "ESP-IDF ebuf layout changed");
 
 extern wifi_osi_funcs_t *g_osi_funcs_p;
 extern void *g_wifi_global_lock;
@@ -90,12 +90,12 @@ extern void *ic_ebuf_alloc(const void *buffer, uint32_t type, uint32_t len);
 extern void *ic_get_default_sched(void);
 extern esp_err_t ieee80211_post_hmac_tx(void *eb);
 
-esp_err_t cits_wifi_80211_tx(
+esp_err_t lp_wifi_80211_tx(
     wifi_interface_t ifx,
     const void *buffer,
     int len,
     bool en_sys_seq,
-    const cits_wifi_tx_rate_config_t *tx_rate_config,
+    const lp_wifi_tx_rate_config_t *tx_rate_config,
     wifi_band_t band,
     wifi_bandwidth_t bandwidth,
     int64_t expires_us
@@ -113,11 +113,11 @@ esp_err_t cits_wifi_80211_tx(
         g_osi_funcs_p->_mutex_unlock(g_wifi_global_lock);
         return ESP_ERR_TIMEOUT;
     }
-    cits_ebuf_t *eb = (cits_ebuf_t *)ic_ebuf_alloc(buffer, 1, (uint32_t)len);
+    lp_ebuf_t *eb = (lp_ebuf_t *)ic_ebuf_alloc(buffer, 1, (uint32_t)len);
     if (eb == NULL) {
         result = ESP_ERR_NO_MEM;
     } else {
-        cits_eb_txdesc_t *txdesc = eb->txdesc;
+        lp_eb_txdesc_t *txdesc = eb->txdesc;
         eb->data_length = 0;
         eb->header_length = (uint16_t)len;
         txdesc->flags |= 0x4000;

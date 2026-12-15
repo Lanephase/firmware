@@ -4,7 +4,7 @@
 
 /* NimBLE host task only. Never block the host when the input pool is full.
  * A dropped chunk ending at a delimiter already establishes a new boundary. */
-static inline bool cits_ble_ingest(bool *discard, const uint8_t *bytes, size_t len,
+static inline bool lp_ble_ingest(bool *discard, const uint8_t *bytes, size_t len,
                                    uint32_t epoch)
 {
     if (!len) return true;
@@ -16,8 +16,8 @@ static inline bool cits_ble_ingest(bool *discard, const uint8_t *bytes, size_t l
         len -= used;
         *discard = false;
     }
-    if (!len || cits_rs_input(bytes, len, false, epoch)) return true;
+    if (!len || lp_rs_input(bytes, len, false, epoch)) return true;
     *discard = bytes[len - 1] != 0;
-    cits_rs_ble_gap();
+    lp_rs_ble_gap();
     return false;
 }

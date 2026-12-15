@@ -10,7 +10,7 @@
 #include <stdlib.h>
 #include <string.h>
 #ifndef LAB_HOST_TEST
-#include "cits_ble.h"
+#include "lp_ble.h"
 #include "esp_efuse.h"
 #include "esp_secure_boot.h"
 #include "nvs.h"
@@ -184,9 +184,9 @@ static bool valid_times(const uint8_t *dates, uint64_t now) {
 }
 
 static int command(context_t *c, uint32_t epoch, uint8_t op, const uint8_t *data, uint8_t *out) {
-    if (!cits_ble_session_ready(epoch))
+    if (!lp_ble_session_ready(epoch))
         return SESSION;
-    bool auth = cits_ble_credential_ready(epoch);
+    bool auth = lp_ble_credential_ready(epoch);
     int status = storage_read(&c->record);
     if (status != OK_LAB && status != MISSING)
         return status;
@@ -213,7 +213,7 @@ static int command(context_t *c, uint32_t epoch, uint8_t op, const uint8_t *data
             return INVALID;
     }
     if (op == REMOVE) {
-        if (!cits_ble_credential_ready(epoch))
+        if (!lp_ble_credential_ready(epoch))
             return SESSION;
         out[0] &= ~PRESENT;
         return storage_save(NULL);
@@ -235,7 +235,7 @@ static int command(context_t *c, uint32_t epoch, uint8_t op, const uint8_t *data
     if (op == CREATE || op == ROTATE || op == INSTALL) {
         if (!crypt_record(true, data, &c->vault, &c->record))
             return CRYPTO;
-        if (!cits_ble_credential_ready(epoch))
+        if (!lp_ble_credential_ready(epoch))
             return SESSION;
         status = storage_save(&c->record);
         if (status != OK_LAB)
@@ -267,7 +267,7 @@ static int command(context_t *c, uint32_t epoch, uint8_t op, const uint8_t *data
     return OK_LAB;
 }
 
-uint8_t cits_lab_credentials(uint32_t epoch, uint8_t op, const uint8_t *data, size_t length, uint8_t *out) {
+uint8_t lp_lab_credentials(uint32_t epoch, uint8_t op, const uint8_t *data, size_t length, uint8_t *out) {
     static const size_t lengths[] = {0, 97, 32, 192, 72, 32, 32, 32};
     memset(out, 0, REPLY);
     if (op >= sizeof(lengths) / sizeof(lengths[0]) || length != lengths[op] || (length && !data))
