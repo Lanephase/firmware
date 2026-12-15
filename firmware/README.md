@@ -233,6 +233,11 @@ overview, radio activity, Bluetooth, display, language, system and firmware.
 On a headless board use the app for status and supported system commands.
 A display or backlight failure removes the corresponding controls.
 
+In Display, choose Always On to disable both idle timers at the selected
+brightness. On the receiver the change is immediate. In the app, save the
+changes to apply them. Each timer can also be disabled separately or restored
+by selecting a nonzero delay. Both preferences survive a restart.
+
 #### Add a display language
 
 From the firmware directory, run `python3 scripts/ui_catalog.py --new it --name Italiano`

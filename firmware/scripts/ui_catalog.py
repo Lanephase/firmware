@@ -34,6 +34,7 @@ MENU_FIELDS = {
     "menu.brightness": "menu_brightness",
     "menu.confirm": "menu_confirm", "menu.cancel": "menu_cancel",
     "menu.sync": "menu_sync", "menu.on": "menu_on", "menu.off": "menu_off",
+    "menu.always_on": "menu_always_on",
     "menu.never": "menu_never", "menu.seconds": "menu_seconds",
     "menu.dim": "menu_dim", "menu.sleep": "menu_sleep",
     "menu.status": "menu_status", "menu.connected": "menu_connected",
@@ -97,6 +98,7 @@ def check_width(tag, key, text, widths):
     menu_limits = {
         "menu.title": (14, 153), "menu.brightness": (14, 130),
         "menu.confirm": (14, 196), "menu.cancel": (14, 196), "menu.sync": (14, 196),
+        "menu.always_on": (14, 196),
         "menu.on": (14, 196), "menu.off": (14, 196), "menu.never": (16, 128),
         "menu.seconds": (12, 48), "menu.dim": (14, 130), "menu.sleep": (14, 130),
         "menu.status": (12, 192), "menu.connected": (16, 192),

@@ -80,6 +80,7 @@
     "menu.sync": "Język aplikacji",
     "menu.on": "Tak",
     "menu.off": "Nie",
+    "menu.always_on": "Zawsze włączony",
     "menu.never": "Nigdy",
     "menu.seconds": "s",
     "menu.dim": "Przyciemnij po",

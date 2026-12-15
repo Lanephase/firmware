@@ -91,7 +91,18 @@ int main(void){
     busy=true; assert(!lp_settings_write(touchRestart,7)); assert(!lp_settings_command(3));
     busy=false; assert(lp_settings_write(touchRestart,7)); assert(!lp_settings_command(2));
     assert(!marker);
-    restarting=false; assert(lp_settings_command(2) && marker==2);
+    restarting=false;
+    touchSave[7]=80;
+    for(unsigned i=0; i<3; ++i) {
+        touchSave[3]=2+i;
+        touchSave[8]=i==1 ? 30 : 0;
+        touchSave[9]=i==0 ? 120 : 0;
+        assert(lp_settings_write(touchSave,sizeof(touchSave)));
+        state.dim=30; state.sleep=60;
+        assert(lp_settings_init() && lp_settings_read(readback));
+        assert(readback[3]==3+i && !memcmp(readback+7,touchSave+7,5));
+    }
+    assert(lp_settings_command(2) && marker==2);
     assert(lp_settings_init() && lp_settings_forgetting() && present && !erased);
     assert(lp_settings_forgot() && !marker);
     restarting=false; assert(lp_settings_command(3) && marker==3);

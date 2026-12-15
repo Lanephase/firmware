@@ -88,7 +88,7 @@ struct translation {
     const char *select_device, *passcode, *reception, *duration, *rx, *rate, *no_radio;
     const char *menu_title, *menu_confirm, *menu_cancel;
     const char *menu_sync, *menu_on, *menu_off, *menu_never, *menu_seconds;
-    const char *menu_brightness, *menu_dim, *menu_sleep;
+    const char *menu_brightness, *menu_dim, *menu_sleep, *menu_always_on;
     const char *menu_status, *menu_connected, *menu_disconnected, *menu_ready, *menu_waiting;
     const char *menu_pairing, *menu_error, *menu_forget, *menu_restart, *menu_factory_reset;
     const char *menu_confirm_forget, *menu_confirm_restart, *menu_confirm_factory_reset;
@@ -456,6 +456,7 @@ static void preview_language(lv_event_t *event)
 static bool save_settings(lp_settings_t settings)
 {
     if (!lp_settings_set(settings)) return false;
+    ui.menu_notice[0] = '\0';
     const lp_settings_t latest = lp_settings_get();
     observed_settings_revision = latest.revision;
     observed_settings_language = latest.language;
@@ -622,11 +623,23 @@ static void menu_adjust_button(int x, int y, const char *text, unsigned setting,
     label(x, y + 5, 28, 16, TEXT, LV_TEXT_ALIGN_CENTER, text);
 }
 
-static const char *format_timeout(char *buffer, size_t size, uint32_t seconds)
+static void format_timeout(char *buffer, size_t size, uint32_t seconds)
 {
-    if (!seconds) return copy->menu_never;
-    snprintf(buffer, size, "%" PRIu32 " %s", seconds, copy->menu_seconds);
-    return buffer;
+    if (!seconds) snprintf(buffer, size, "%s", copy->menu_never);
+    else snprintf(buffer, size, "%" PRIu32 " %s", seconds, copy->menu_seconds);
+}
+
+static void menu_always_on(lv_event_t *event)
+{
+    (void)event;
+    const lp_ui_state_t state = snapshot();
+    if (ota_locks_menu(&state)) return;
+    lp_settings_t settings = lp_settings_get();
+    settings.dim = settings.sleep = 0;
+    if (!save_settings(settings)) {
+        snprintf(ui.menu_notice, sizeof(ui.menu_notice), "%s", copy->menu_error);
+        ui.drawn = false;
+    }
 }
 
 static void menu_display(const lp_settings_t *settings)
@@ -644,6 +657,10 @@ static void menu_display(const lp_settings_t *settings)
         menu_adjust_button(163, ys[i] + 10, "-", i, false);
         menu_adjust_button(195, ys[i] + 10, "+", i, true);
     }
+    if (settings->dim || settings->sleep)
+        menu_button(216, 32, copy->menu_always_on, 14, menu_always_on, NULL);
+    else
+        label(22, 224, 196, 14, LIME, LV_TEXT_ALIGN_CENTER, copy->menu_always_on);
 }
 
 static void set_menu_line(size_t index, const char *value)

@@ -80,6 +80,7 @@
     "menu.sync": "Sync. avec l’app",
     "menu.on": "Oui",
     "menu.off": "Non",
+    "menu.always_on": "Toujours allumé",
     "menu.never": "Jamais",
     "menu.seconds": "s",
     "menu.dim": "Réduire après",

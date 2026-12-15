@@ -80,6 +80,7 @@
     "menu.sync": "Sync met app",
     "menu.on": "Aan",
     "menu.off": "Uit",
+    "menu.always_on": "Altijd aan",
     "menu.never": "Nooit",
     "menu.seconds": "s",
     "menu.dim": "Dimmen na",
