@@ -33,8 +33,8 @@ was accessed. The standards below identify the editions and clauses inspected.
 - **Update exclusion.** Reject a new update while a TX lease is held, and
   reject submission during active or staged OTA. The single executor serializes
   both decisions. This does not claim that the RF pipeline is physically idle.
-- **Optional receive-only build.** `CITS_VARIANT=rx-only` selects
-  `CONFIG_CITS_RX_ONLY=y`. Both parsers reject TX with ESP_ERR_NOT_SUPPORTED,
+- **Optional receive-only build.** `LP_VARIANT=rx-only` selects
+  `CONFIG_LP_RX_ONLY=y`. Both parsers reject TX with ESP_ERR_NOT_SUPPORTED,
   the worker and queue are omitted, and the private submission adapter is
   excluded from the build. BLE and USB remain active. This is separate from
   Secure Boot. Existing default and production profiles retain their lab
@@ -60,7 +60,7 @@ was accessed. The standards below identify the editions and clauses inspected.
   including real C update logic with mocked ESP-IDF boundaries, board identity
   across all five boards, BLE and UI checks. The unrelated release-signing
   round-trip was excluded. No release key generation was performed.
-- From the sibling application checkout, `bash FirmwareTests/bridge-check.sh ../cits-to-go-etsi-audit`
+- From the sibling application checkout, `bash FirmwareTests/bridge-check.sh "$FIRMWARE_CHECKOUT"`
   passed. Its Swift producer and decoder exchanged a profile-0 descriptor and
   four sample requests with the Rust parser and result encoder. Lengths were
   111, 111, 110 and 119 bytes. The mock driver reports synthetic success.

@@ -23,15 +23,15 @@ typedef struct {
     uint32_t ble_supervision_timeout;
     uint32_t ble_tx_phy;
     uint32_t ble_rx_phy;
-} cits_platform_stats_t;
+} lp_platform_stats_t;
 
-void cits_rs_run(void) __attribute__((noreturn));
-void cits_rs_capture(const uint8_t *, size_t, uint64_t, int8_t, uint8_t, uint8_t);
-bool cits_rs_input(const uint8_t *, size_t, bool, uint32_t);
-void cits_rs_ble_gap(void);
-void cits_rs_ble_reset(void);
-void cits_rs_tx_done(int32_t);
-void cits_rs_statistics_tick(void);
-void cits_platform_stats(cits_platform_stats_t *out);
-uint32_t cits_platform_slot(void);
-bool cits_platform_display(void);
+void lp_rs_run(void) __attribute__((noreturn));
+void lp_rs_capture(const uint8_t *, size_t, uint64_t, int8_t, uint8_t, uint8_t);
+bool lp_rs_input(const uint8_t *, size_t, bool, uint32_t);
+void lp_rs_ble_gap(void);
+void lp_rs_ble_reset(void);
+void lp_rs_tx_done(int32_t);
+void lp_rs_statistics_tick(void);
+void lp_platform_stats(lp_platform_stats_t *out);
+uint32_t lp_platform_slot(void);
+bool lp_platform_display(void);

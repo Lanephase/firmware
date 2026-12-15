@@ -3,7 +3,7 @@
 set -euo pipefail
 umask 077
 work=$1
-board=${CITS_BOARD:?}
+board=${LP_BOARD:?}
 mkdir "$work/signed"
 openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$work/app.pem"
 openssl pkey -in "$work/app.pem" -pubout -out "$work/app.pub"

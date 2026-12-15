@@ -105,7 +105,7 @@ to fit in available SRAM. The defaults were reduced to 8 capture slots, 4 TX
 slots, 4 USB output slots, 12 BLE output slots and a 16 KiB task arena to preserve
 headroom. Capture and control transport queues are independently bounded.
 
-`dist/cits-to-go-firmware-rs.bin` is the merged image for offset **0x0**.
+`dist/lanephase-firmware.bin` is the merged image for offset **0x0**.
 `dist/SHA256SUMS` contains its checksum. Flashing that merged image covers the
 NVS gap as well: perform USB BLE enrollment afterward. Use `idf.py flash` with
 separate build segments when retaining existing owner bonds is important.

@@ -21,7 +21,7 @@ class BoardIdentity(unittest.TestCase):
             profiles = ["sdkconfig.defaults", *[f"boards/{name}.defaults" for name in boards]]
             result = subprocess.run(
                 ["cmake", f"-DSDKCONFIG_DEFAULTS={';'.join(profiles)}",
-                 f"-DCITS_PRODUCTION_BOARD={production}", "-P", str(script)],
+                 f"-DLP_PRODUCTION_BOARD={production}", "-P", str(script)],
                 cwd=ROOT, capture_output=True, text=True,
             )
             self.assertEqual(result.returncode == 0, success, result.stderr)

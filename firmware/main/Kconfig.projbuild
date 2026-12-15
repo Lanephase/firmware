@@ -1,14 +1,15 @@
-menu "CITS-to-go Configuration"
+menu "Lanephase Configuration"
 
-    config CITS_BOARD_WAVESHARE_TOUCH_169
+    config LP_BOARD_WAVESHARE_TOUCH_169
         bool "Waveshare ESP32-C5-Touch-LCD-1.69 display and input"
         default n
-        select CITS_UI
+        select LP_UI
 
-    config CITS_UI
+    config LP_UI
         bool
         select LV_CONF_MINIMAL
         select LV_USE_LABEL
+        select LV_USE_ROLLER
         select LV_USE_IMAGE
         select LV_USE_CANVAS
         select LV_USE_QRCODE
@@ -22,7 +23,7 @@ menu "CITS-to-go Configuration"
         select LV_FONT_MONTSERRAT_44
         select LV_FONT_MONTSERRAT_48
 
-    config CITS_AUTO_PAIR_UNOWNED
+    config LP_AUTO_PAIR_UNOWNED
         bool "Automatically open pairing on unowned startup (development)"
         default n
         help
@@ -30,7 +31,7 @@ menu "CITS-to-go Configuration"
             the startup window may claim the device via Just Works pairing.
             With this disabled, the USB enrollment command must open pairing.
 
-    config CITS_RX_FREQUENCY_MHZ
+    config LP_RX_FREQUENCY_MHZ
         int "C-ITS receive/transmit frequency in MHz"
         range 5860 5900
         default 5900
@@ -38,21 +39,21 @@ menu "CITS-to-go Configuration"
             ITS-G5 channel center frequency. Common values are 5900 for G5CC,
             5890 for G5SC2, 5880 for G5SC1, 5870 for G5SC3, and 5860 for G5SC4.
 
-    config CITS_RX_ONLY
+    config LP_RX_ONLY
         bool "Disable C-ITS radio transmission"
         default n
         help
             Reject raw TX requests on both transports and omit the private
             radio TX adapter. BLE, USB, capture and OTA remain available.
 
-    config CITS_BROADCAST_ONLY
+    config LP_BROADCAST_ONLY
         bool "Capture only broadcast 802.11 frames"
         default y
         help
             C-ITS messages are normally sent to the broadcast destination
             address. Filtering here reduces serial bandwidth and CPU work.
 
-    config CITS_PACKET_POOL_SIZE
+    config LP_PACKET_POOL_SIZE
         int "Packet buffer pool size"
         range 4 64
         default 8
@@ -60,7 +61,7 @@ menu "CITS-to-go Configuration"
             Number of fixed packet buffers available to the Wi-Fi receive
             callback.
 
-    config CITS_BLE_OUTPUT_SLOTS
+    config LP_BLE_OUTPUT_SLOTS
         int "Bluetooth output frame slots"
         range 6 24
         default 12
@@ -70,14 +71,14 @@ menu "CITS-to-go Configuration"
             short BLE scheduling stall does not immediately become capture loss.
             Two slots are reserved for control / transmit-result frames.
 
-    config CITS_MAX_PACKET_BYTES
+    config LP_MAX_PACKET_BYTES
         int "Maximum captured packet bytes"
         range 512 4096
         default 2352
         help
             Packets larger than this are dropped and counted in the drop stats.
 
-    config CITS_TX_POOL_SIZE
+    config LP_TX_POOL_SIZE
         int "Transmit request buffer pool size"
         range 2 32
         default 4
@@ -85,56 +86,56 @@ menu "CITS-to-go Configuration"
             Number of bounded raw 802.11 transmit requests that can wait for
             the radio. A full queue is reported to Android as ESP_ERR_NO_MEM.
 
-    config CITS_SERIAL_READ_TIMEOUT_MS
+    config LP_SERIAL_READ_TIMEOUT_MS
         int "USB serial read timeout in milliseconds"
         range 1 1000
         default 20
 
-    config CITS_SERIAL_WRITE_TIMEOUT_MS
+    config LP_SERIAL_WRITE_TIMEOUT_MS
         int "USB serial write timeout in milliseconds"
         range 1 1000
         default 100
 
-    config CITS_LED_ENABLED
+    config LP_LED_ENABLED
         bool "Pulse a plain GPIO LED for accepted packets"
         default y
         help
             Disable on boards whose only LED is addressable (WS2812) and cannot
             be driven by a single GPIO level.
 
-    config CITS_LED_GPIO
+    config LP_LED_GPIO
         int "USER LED GPIO"
-        depends on CITS_LED_ENABLED
+        depends on LP_LED_ENABLED
         default 27
         help
             Seeed Studio XIAO ESP32-C5 USER LED is connected to GPIO27.
 
-    config CITS_LED_ACTIVE_LOW
+    config LP_LED_ACTIVE_LOW
         bool "USER LED is active low"
-        depends on CITS_LED_ENABLED
+        depends on LP_LED_ENABLED
         default y
 
-    config CITS_LED_PULSE_MS
+    config LP_LED_PULSE_MS
         int "Accepted packet LED pulse in milliseconds"
-        depends on CITS_LED_ENABLED
+        depends on LP_LED_ENABLED
         range 1 1000
         default 35
 
-    config CITS_ANTENNA_SWITCH
+    config LP_ANTENNA_SWITCH
         bool "Board has an onboard/external antenna switch"
         default n
         help
             The XIAO ESP32-C5 has no antenna switch.
 
-    config CITS_ANTENNA_SWITCH_GPIO
+    config LP_ANTENNA_SWITCH_GPIO
         int "Antenna switch GPIO"
-        depends on CITS_ANTENNA_SWITCH
+        depends on LP_ANTENNA_SWITCH
         range 0 28
         default 26
 
-    config CITS_ANTENNA_EXTERNAL
+    config LP_ANTENNA_EXTERNAL
         bool "Select the external antenna"
-        depends on CITS_ANTENNA_SWITCH
+        depends on LP_ANTENNA_SWITCH
         default y
         help
             Drives the switch GPIO high for the external antenna, low for the

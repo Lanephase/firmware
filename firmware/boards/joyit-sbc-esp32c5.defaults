@@ -3,4 +3,4 @@
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
 # The RGB LED (GPIO27) is addressable; a plain GPIO pulse cannot drive it.
-# CONFIG_CITS_LED_ENABLED is not set
+# CONFIG_LP_LED_ENABLED is not set

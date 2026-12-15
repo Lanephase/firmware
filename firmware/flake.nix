@@ -1,5 +1,5 @@
 {
-  description = "CITS-to-go ESP32-C5 Rust/Embassy build and serial flash environment";
+  description = "Lanephase ESP32-C5 Rust/Embassy build and serial flash environment";
 
   # Immutable revisions also pin first use, before flake.lock is generated.
   inputs = {
@@ -50,21 +50,21 @@
               exec bash "./scripts/${script}" "$@"
             '';
           };
-          build = command "cits-build" "build.sh";
-          flash = command "cits-flash" "flash.sh";
+          build = command "lp-build" "build.sh";
+          flash = command "lp-flash" "flash.sh";
           app = name: {
             type = "app";
             program = "${pkgs.writeShellApplication {
-              name = "cits-${name}-app";
+              name = "lp-${name}-app";
               runtimeInputs = [ pkgs.nix ];
               text = ''
                 # A bare /nix/store source path is treated as a store installable.
                 # Select the flake's development shell explicitly instead.
                 exec nix --extra-experimental-features 'nix-command flakes' \
                   develop "path:${self}#devShells.${system}.default" \
-                  --command cits-${name} "$@"
+                  --command lp-${name} "$@"
               '';
-            }}/bin/cits-${name}-app";
+            }}/bin/lp-${name}-app";
           };
         in {
           shell = pkgs.mkShell {
@@ -74,10 +74,10 @@
               pkgs.coreutils build flash
             ];
             IDF_PATH = "${sdk}";
-            CITS_NIX_PYTHON = "${python}/bin/python3";
-            CITS_PYTHON_REQUIREMENTS = "${requirements}";
-            CITS_PYTHON_BOOTSTRAP = "${./nix/bootstrap.lock}";
-            CITS_PYTHON_KEY = pythonKey;
+            LP_NIX_PYTHON = "${python}/bin/python3";
+            LP_PYTHON_REQUIREMENTS = "${requirements}";
+            LP_PYTHON_BOOTSTRAP = "${./nix/bootstrap.lock}";
+            LP_PYTHON_KEY = pythonKey;
             # manylinux wheels need the host C++ runtime on NixOS.
             LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [ pkgs.stdenv.cc.cc.lib ];
             shellHook = ''

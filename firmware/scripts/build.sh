@@ -17,6 +17,6 @@ mkdir -p dist
 dist_dir="$PWD/dist"
 (
   cd "$build_dir"
-  esptool --chip esp32c5 merge-bin --format raw -o "$dist_dir/cits-to-go-firmware-rs$suffix.bin" @flash_args
+  esptool --chip esp32c5 merge-bin --format raw -o "$dist_dir/lanephase-firmware$suffix.bin" @flash_args
 )
-sha256sum "dist/cits-to-go-firmware-rs$suffix.bin" > "dist/SHA256SUMS$suffix"
+sha256sum "dist/lanephase-firmware$suffix.bin" > "dist/SHA256SUMS$suffix"

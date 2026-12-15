@@ -9,6 +9,6 @@ typedef struct {
     lv_indev_t *touch;
     void (*set_brightness)(uint8_t percent);
     const char *board_name;
-} cits_ui_display_t;
+} lp_ui_display_t;
 
-esp_err_t cits_ui_board_init(cits_ui_display_t *out);
+esp_err_t lp_ui_board_init(lp_ui_display_t *out);

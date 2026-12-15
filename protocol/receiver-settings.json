@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "service": "6E400001-B5A3-F393-E0A9-E50E24DCCA9E",
+  "characteristic": "4C500002-F97F-4EF3-B519-4E6F805C4F7D",
+  "transport": "encrypted owner read and write-with-response",
+  "byteOrder": "little",
+  "boardCatalog": "firmware/images.json",
+  "boardField": "settings",
+  "flags": {"display": 1, "touch": 2, "restart": 4, "forget": 8, "reset": 16, "brightness": 32, "idleTimers": 64},
+  "readBytes": 40,
+  "readOffsets": {"version": 0, "board": 1, "flags": 2, "revision32": 3, "brightness": 7, "dim": 8, "sleep": 9, "language": 10, "automatic": 11, "framesPerSecond32": 12, "counts32": 16},
+  "counters": ["CAM", "DENM", "MAPEM", "SPATEM", "IVIM", "other"],
+  "writeBytes": {"preferences": 12, "command": 7},
+  "writeOffsets": {"version": 0, "board": 1, "operation": 2, "revision32": 3, "brightness": 7, "dim": 8, "sleep": 9, "language": 10, "automatic": 11},
+  "operations": {"preferences": 0, "restart": 1, "forget": 2, "reset": 3},
+  "brightness": [10,20,30,40,50,60,70,80,90,100],
+  "dim": [0,15,30,60,120],
+  "sleep": [0,30,60,120,240],
+  "languages": ["en","de","fr","es","nl","pt","pl"],
+  "vectors": {
+    "touchRead": [1,3,127,2,0,0,0,80,15,120,6,0,42,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,5,0,0,0,6,0,0,0],
+    "touchSave": [1,3,0,1,0,0,0,80,15,120,6,0],
+    "touchRestart": [1,3,1,2,0,0,0]
+  }
+}

@@ -1,6 +1,7 @@
-#include "cits_ble.h"
+#include "lp_ble.h"
 #include "sdkconfig.h"
 #include "ui/ui.h"
+#include "settings.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -29,20 +30,20 @@
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
-#define CITS_BLE_DEVICE_NAME "CITS-to-go"
-#define CITS_BLE_INVALID_CONN_HANDLE 0xffffu
-#define CITS_BLE_MAX_BONDS 2
-#define CITS_BLE_ENROLLMENT_WINDOW_US (30LL * 1000LL * 1000LL)
-#define CITS_BLE_FRAME_HEADER_LEN 32u
-#define CITS_BLE_FRAME_TRAILER_LEN 4u
-#define CITS_BLE_COBS_OVERHEAD(len) (((len) / 254u) + 1u)
-#define CITS_BLE_MAX_DECODED_LEN \
-    (CITS_BLE_FRAME_HEADER_LEN + CONFIG_CITS_MAX_PACKET_BYTES + CITS_BLE_FRAME_TRAILER_LEN)
-#define CITS_BLE_MAX_WRITE_LEN \
-    (CITS_BLE_MAX_DECODED_LEN + CITS_BLE_COBS_OVERHEAD(CITS_BLE_MAX_DECODED_LEN) + 1u)
-#define CITS_BLE_TX_QUEUE_DEPTH CONFIG_CITS_BLE_OUTPUT_SLOTS
-#define CITS_BLE_CONTROL_RESERVE 2u
-#define CITS_BLE_NOTIFY_MAX 512u
+#define LP_BLE_DEVICE_NAME "Lanephase"
+#define LP_BLE_INVALID_CONN_HANDLE 0xffffu
+#define LP_BLE_MAX_BONDS 2
+#define LP_BLE_ENROLLMENT_WINDOW_US (30LL * 1000LL * 1000LL)
+#define LP_BLE_FRAME_HEADER_LEN 32u
+#define LP_BLE_FRAME_TRAILER_LEN 4u
+#define LP_BLE_COBS_OVERHEAD(len) (((len) / 254u) + 1u)
+#define LP_BLE_MAX_DECODED_LEN \
+    (LP_BLE_FRAME_HEADER_LEN + CONFIG_LP_MAX_PACKET_BYTES + LP_BLE_FRAME_TRAILER_LEN)
+#define LP_BLE_MAX_WRITE_LEN \
+    (LP_BLE_MAX_DECODED_LEN + LP_BLE_COBS_OVERHEAD(LP_BLE_MAX_DECODED_LEN) + 1u)
+#define LP_BLE_TX_QUEUE_DEPTH CONFIG_LP_BLE_OUTPUT_SLOTS
+#define LP_BLE_CONTROL_RESERVE 2u
+#define LP_BLE_NOTIFY_MAX 512u
 
 enum enrollment_mode {
     ENROLLMENT_CLOSED,
@@ -56,7 +57,7 @@ typedef struct {
     uint32_t epoch;
     uint16_t len;
     bool control;
-    uint8_t data[CITS_BLE_MAX_WRITE_LEN + 1];
+    uint8_t data[LP_BLE_MAX_WRITE_LEN + 1];
 } ble_tx_slot_t;
 
 /* ESP-IDF's NimBLE examples expose the persistent-store initializer this way. */
@@ -79,14 +80,19 @@ static const ble_uuid128_t tx_uuid = BLE_UUID128_INIT(
     0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0,
     0x93, 0xf3, 0xa3, 0xb5, 0x03, 0x00, 0x40, 0x6e);
 
-static cits_ble_rx_callback_t rx_callback;
+// Encrypted owner-only settings, separate from the CTG1 request stream.
+static const ble_uuid128_t settings_uuid = BLE_UUID128_INIT(
+    0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
+    0xf3, 0x4e, 0x7f, 0xf9, 0x02, 0x00, 0x50, 0x4c);
+
+static lp_ble_rx_callback_t rx_callback;
 static QueueHandle_t tx_free_queue;
 static QueueHandle_t tx_capture_queue;
 static QueueHandle_t tx_control_queue;
 static TaskHandle_t tx_task_handle;
-static ble_tx_slot_t tx_slots[CITS_BLE_TX_QUEUE_DEPTH];
+static ble_tx_slot_t tx_slots[LP_BLE_TX_QUEUE_DEPTH];
 static uint16_t tx_value_handle;
-static _Atomic uint16_t conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+static _Atomic uint16_t conn_handle = LP_BLE_INVALID_CONN_HANDLE;
 static _Atomic bool notify_enabled;
 static _Atomic bool link_secured;
 static _Atomic bool owner_authenticated;
@@ -97,7 +103,7 @@ static bool owner_valid;
 static ble_addr_t owner;
 static _Atomic bool host_ready;
 static int64_t enrollment_deadline_us;
-static uint16_t enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+static uint16_t enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
 static uint8_t own_addr_type;
 
 static bool advertise(void);
@@ -119,13 +125,13 @@ static _Atomic uint32_t current_conn_latency;
 static _Atomic uint32_t current_supervision_timeout;
 static _Atomic uint32_t current_tx_phy;
 static _Atomic uint32_t current_rx_phy;
-void cits_rs_enroll_done(int32_t status);
-void cits_platform_ble_disconnected(void);
+void lp_rs_enroll_done(int32_t status);
+void lp_platform_ble_disconnected(void);
 
 static void refresh_link_stats(uint16_t handle)
 {
     struct ble_gap_conn_desc desc;
-    if (handle == CITS_BLE_INVALID_CONN_HANDLE) return;
+    if (handle == LP_BLE_INVALID_CONN_HANDLE) return;
     if (ble_gap_conn_find(handle, &desc) == 0) {
         atomic_store(&current_conn_interval, desc.conn_itvl);
         atomic_store(&current_conn_latency, desc.conn_latency);
@@ -163,9 +169,9 @@ static void request_fast_connection(uint16_t handle)
 
 static bool peer_is_bonded(const ble_addr_t *peer_id_addr)
 {
-    ble_addr_t peers[CITS_BLE_MAX_BONDS];
+    ble_addr_t peers[LP_BLE_MAX_BONDS];
     int num_peers = 0;
-    if (ble_store_util_bonded_peers(peers, &num_peers, CITS_BLE_MAX_BONDS) != 0) return false;
+    if (ble_store_util_bonded_peers(peers, &num_peers, LP_BLE_MAX_BONDS) != 0) return false;
     for (int i = 0; i < num_peers; ++i) {
         if (ble_addr_cmp(&peers[i], peer_id_addr) == 0) return true;
     }
@@ -175,42 +181,42 @@ static bool peer_is_bonded(const ble_addr_t *peer_id_addr)
 static bool enrollment_pending(void)
 {
     return enrollment_mode != ENROLLMENT_CLOSED ||
-           enrollment_conn_handle != CITS_BLE_INVALID_CONN_HANDLE;
+           enrollment_conn_handle != LP_BLE_INVALID_CONN_HANDLE;
 }
 
 /* Source of truth stays on the NimBLE host; the UI receives a copy. */
 static void publish_pairing(void)
 {
-    cits_ui_pairing_t ui = {
+    lp_ui_pairing_t ui = {
         .local_pairing = local_enrollment && !(enrollment_pending() && usb_enrollment),
         .deadline_ms = (uint32_t)(enrollment_deadline_us / 1000),
         .passkey = enrollment_passkey,
     };
-    if (!owner_store_ready) ui.link = CITS_LINK_ERROR;
-    else if (link_secured) ui.link = CITS_LINK_CONNECTED;
+    if (!owner_store_ready) ui.link = LP_LINK_ERROR;
+    else if (link_secured) ui.link = LP_LINK_CONNECTED;
     else if (enrollment_pending()) {
         ui.code_visible = display_passkey;
-        ui.link = !ui.code_visible && conn_handle == CITS_BLE_INVALID_CONN_HANDLE ?
-                  CITS_LINK_USB_OPEN : CITS_LINK_PAIRING;
-    } else if (conn_handle != CITS_BLE_INVALID_CONN_HANDLE) ui.link = CITS_LINK_SECURING;
-    else if (owner_valid) ui.link = CITS_LINK_WAITING;
-    else if (!local_enrollment) ui.link = CITS_LINK_USB_REQUIRED;
-    else if (pairing_expired) ui.link = CITS_LINK_EXPIRED;
-    else if (pairing_failed) ui.link = CITS_LINK_FAILED;
-    else ui.link = CITS_LINK_READY;
-    cits_ui_pairing_changed(ui);
+        ui.link = !ui.code_visible && conn_handle == LP_BLE_INVALID_CONN_HANDLE ?
+                  LP_LINK_USB_OPEN : LP_LINK_PAIRING;
+    } else if (conn_handle != LP_BLE_INVALID_CONN_HANDLE) ui.link = LP_LINK_SECURING;
+    else if (owner_valid) ui.link = LP_LINK_WAITING;
+    else if (!local_enrollment) ui.link = LP_LINK_USB_REQUIRED;
+    else if (pairing_expired) ui.link = LP_LINK_EXPIRED;
+    else if (pairing_failed) ui.link = LP_LINK_FAILED;
+    else ui.link = LP_LINK_READY;
+    lp_ui_pairing_changed(ui);
 }
 
 static void cancel_enrollment(bool expired)
 {
     const uint16_t attempt = enrollment_conn_handle;
     enrollment_mode = ENROLLMENT_CLOSED;
-    enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+    enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
     enrollment_passkey = 0;
     pairing_failed = false;
     pairing_expired = expired;
     ble_npl_callout_stop(&enrollment_timer);
-    if (attempt != CITS_BLE_INVALID_CONN_HANDLE) {
+    if (attempt != LP_BLE_INVALID_CONN_HANDLE) {
         (void)ble_gap_terminate(attempt, BLE_ERR_REM_USER_CONN_TERM);
     }
     publish_pairing();
@@ -226,11 +232,11 @@ static void on_touch_open(struct ble_npl_event *event)
 {
     (void)event;
     if (!local_enrollment || !owner_store_ready || owner_valid || enrollment_pending() ||
-        conn_handle != CITS_BLE_INVALID_CONN_HANDLE) return;
+        conn_handle != LP_BLE_INVALID_CONN_HANDLE) return;
     /* Never delete a prior bond or disconnect an existing owner through touch. */
-    ble_addr_t peers[CITS_BLE_MAX_BONDS];
+    ble_addr_t peers[LP_BLE_MAX_BONDS];
     int count = 0;
-    if (ble_store_util_bonded_peers(peers, &count, CITS_BLE_MAX_BONDS) != 0 || count) return;
+    if (ble_store_util_bonded_peers(peers, &count, LP_BLE_MAX_BONDS) != 0 || count) return;
     arm_enrollment(ENROLLMENT_ON_TOUCH);
 }
 
@@ -242,15 +248,15 @@ static void on_touch_cancel(struct ble_npl_event *event)
     }
 }
 
-void cits_ble_touch_enrollment(bool open)
+void lp_ble_touch_enrollment(bool open)
 {
-    if (!cits_ble_host_ready() || !cits_ui_has_touch()) return;
+    if (!lp_ble_host_ready() || !lp_ui_has_touch()) return;
     ble_npl_eventq_put(nimble_port_get_dflt_eventq(), open ? &touch_open_event : &touch_cancel_event);
 }
 
 static void arm_enrollment(enum enrollment_mode mode)
 {
-    enrollment_deadline_us = esp_timer_get_time() + CITS_BLE_ENROLLMENT_WINDOW_US;
+    enrollment_deadline_us = esp_timer_get_time() + LP_BLE_ENROLLMENT_WINDOW_US;
     enrollment_mode = mode;
     usb_enrollment = mode == ENROLLMENT_OVER_USB;
     pairing_failed = pairing_expired = false;
@@ -277,7 +283,7 @@ static enum enrollment_mode take_enrollment(void)
 static esp_err_t save_owner(const ble_addr_t *peer)
 {
     nvs_handle_t handle;
-    esp_err_t err = nvs_open("cits-owner", NVS_READWRITE, &handle);
+    esp_err_t err = nvs_open("lp-owner", NVS_READWRITE, &handle);
     if (err != ESP_OK) return err;
     err = nvs_set_blob(handle, "peer-v1", peer, sizeof(*peer));
     if (err == ESP_OK) err = nvs_commit(handle);
@@ -292,7 +298,7 @@ static esp_err_t save_owner(const ble_addr_t *peer)
 static void load_owner(void)
 {
     nvs_handle_t handle;
-    esp_err_t err = nvs_open("cits-owner", NVS_READONLY, &handle);
+    esp_err_t err = nvs_open("lp-owner", NVS_READONLY, &handle);
     if (err == ESP_OK) {
         size_t length = sizeof(owner);
         err = nvs_get_blob(handle, "peer-v1", &owner, &length);
@@ -307,18 +313,18 @@ static void load_owner(void)
 
     /* A single legacy bond has an unambiguous owner. Multiple bonds require
      * an explicit USB enrollment; never choose one by storage order. */
-    ble_addr_t peers[CITS_BLE_MAX_BONDS];
+    ble_addr_t peers[LP_BLE_MAX_BONDS];
     int count = 0;
-    if (ble_store_util_bonded_peers(peers, &count, CITS_BLE_MAX_BONDS) != 0) return;
+    if (ble_store_util_bonded_peers(peers, &count, LP_BLE_MAX_BONDS) != 0) return;
     const ble_addr_t unowned = { .type = UINT8_MAX };
     owner_store_ready = save_owner(count == 1 ? &peers[0] : &unowned) == ESP_OK;
 }
 
 static int delete_other_bonds(const ble_addr_t *retained_peer)
 {
-    ble_addr_t peers[CITS_BLE_MAX_BONDS];
+    ble_addr_t peers[LP_BLE_MAX_BONDS];
     int num_peers = 0;
-    int rc = ble_store_util_bonded_peers(peers, &num_peers, CITS_BLE_MAX_BONDS);
+    int rc = ble_store_util_bonded_peers(peers, &num_peers, LP_BLE_MAX_BONDS);
     if (rc != 0) return rc;
     for (int i = 0; i < num_peers; ++i) {
         if (retained_peer == NULL || ble_addr_cmp(&peers[i], retained_peer) != 0) {
@@ -327,6 +333,25 @@ static int delete_other_bonds(const ble_addr_t *retained_peer)
         }
     }
     return 0;
+}
+
+static int settings_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
+{
+    (void)attr;
+    (void)arg;
+    if (conn != conn_handle || !link_secured || !owner_valid || !notify_enabled)
+        return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    if (ctx->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        uint8_t bytes[LP_SETTINGS_SIZE];
+        if (!lp_settings_read(bytes)) return BLE_ATT_ERR_UNLIKELY;
+        return os_mbuf_append(ctx->om, bytes, sizeof(bytes)) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
+    }
+    uint8_t bytes[12];
+    uint16_t n = 0;
+    if (ctx->op != BLE_GATT_ACCESS_OP_WRITE_CHR || OS_MBUF_PKTLEN(ctx->om) > sizeof(bytes) ||
+        ble_hs_mbuf_to_flat(ctx->om, bytes, sizeof(bytes), &n))
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    return lp_settings_write(bytes, n) ? 0 : BLE_ATT_ERR_UNLIKELY;
 }
 
 static int gatt_access(uint16_t connection_handle, uint16_t attr_handle,
@@ -374,6 +399,12 @@ static const struct ble_gatt_svc_def services[] = {
                 .val_handle = &tx_value_handle,
                 .flags = BLE_GATT_CHR_F_NOTIFY,
             },
+            {
+                .uuid = &settings_uuid.u,
+                .access_cb = settings_access,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC |
+                         BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
+            },
             { 0 },
         },
     },
@@ -386,7 +417,7 @@ static void invalidate_session(void)
     owner_authenticated = false;
     notify_enabled = false;
     atomic_fetch_add(&connection_epoch, 1);
-    cits_platform_ble_disconnected();
+    lp_platform_ble_disconnected();
     if (tx_task_handle != NULL) xTaskNotifyGive(tx_task_handle);
 }
 
@@ -395,8 +426,8 @@ static void on_reset(int reason)
     (void)reason;
     host_ready = false;
     link_secured = false;
-    conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
-    enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+    conn_handle = LP_BLE_INVALID_CONN_HANDLE;
+    enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
     enrollment_passkey = 0;
     enrollment_mode = ENROLLMENT_CLOSED;
     invalidate_session();
@@ -493,7 +524,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             }
             (void)delete_other_bonds(&owner);
         }
-        enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+        enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
         if (!owner_valid || ble_addr_cmp(&owner, &desc.peer_id_addr) != 0) {
             link_secured = false;
             (void)ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
@@ -526,14 +557,14 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 
     case BLE_GAP_EVENT_DISCONNECT:
         link_secured = false;
-        conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+        conn_handle = LP_BLE_INVALID_CONN_HANDLE;
         invalidate_session();
-        if (enrollment_conn_handle != CITS_BLE_INVALID_CONN_HANDLE) {
+        if (enrollment_conn_handle != LP_BLE_INVALID_CONN_HANDLE) {
             pairing_failed = true;
             enrollment_passkey = 0;
             ble_npl_callout_stop(&enrollment_timer);
         }
-        enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+        enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
         publish_pairing();
         clear_link_stats();
         advertise();
@@ -589,15 +620,22 @@ static void on_sync(void)
     if (ble_hs_id_infer_auto(0, &own_addr_type) != 0) return;
     if (!startup_enrollment_checked) {
         startup_enrollment_checked = true;
-        load_owner();
-#if CONFIG_CITS_AUTO_PAIR_UNOWNED
-        ble_addr_t peers[CITS_BLE_MAX_BONDS];
+        if (lp_settings_forgetting()) {
+            const ble_addr_t unowned = { .type = UINT8_MAX };
+            owner_store_ready = delete_other_bonds(NULL) == 0 &&
+                                save_owner(&unowned) == ESP_OK && lp_settings_forgot();
+        } else {
+            load_owner();
+        }
+#if CONFIG_LP_AUTO_PAIR_UNOWNED
+        ble_addr_t peers[LP_BLE_MAX_BONDS];
         int num_peers = 0;
         /* A host resync must not reopen the window. A store error must not be
          * treated as an empty store. */
         if (owner_store_ready && !owner_valid && enrollment_mode == ENROLLMENT_CLOSED &&
-            ble_store_util_bonded_peers(peers, &num_peers, CITS_BLE_MAX_BONDS) == 0 && num_peers == 0) {
-            arm_enrollment(ENROLLMENT_ON_STARTUP);
+            ble_store_util_bonded_peers(peers, &num_peers, LP_BLE_MAX_BONDS) == 0 && num_peers == 0) {
+            // Touch devices start their full window after language selection.
+            if (!lp_ui_needs_language()) arm_enrollment(ENROLLMENT_ON_STARTUP);
         }
 #endif
     }
@@ -605,7 +643,7 @@ static void on_sync(void)
     publish_pairing();
 }
 
-bool cits_ble_host_ready(void) { return atomic_load(&host_ready); }
+bool lp_ble_host_ready(void) { return atomic_load(&host_ready); }
 
 static void host_task(void *param)
 {
@@ -637,7 +675,7 @@ static void tx_task(void *param)
     uint8_t slot_index = 0;
     size_t slot_offset = 0;
     bool have_slot = false;
-    uint8_t notify[CITS_BLE_NOTIFY_MAX];
+    uint8_t notify[LP_BLE_NOTIFY_MAX];
 
     for (;;) {
         if (!have_slot) {
@@ -746,7 +784,7 @@ static void tx_task(void *param)
     }
 }
 
-bool cits_ble_short_id(char out[8])
+bool lp_ble_short_id(char out[8])
 {
     uint8_t mac[6];
     if (esp_read_mac(mac, ESP_MAC_BT) != ESP_OK) return false;
@@ -754,16 +792,16 @@ bool cits_ble_short_id(char out[8])
     return true;
 }
 
-esp_err_t cits_ble_init(cits_ble_rx_callback_t callback)
+esp_err_t lp_ble_init(lp_ble_rx_callback_t callback)
 {
     rx_callback = callback;
-    tx_free_queue = xQueueCreate(CITS_BLE_TX_QUEUE_DEPTH, sizeof(uint8_t));
-    tx_capture_queue = xQueueCreate(CITS_BLE_TX_QUEUE_DEPTH, sizeof(uint8_t));
-    tx_control_queue = xQueueCreate(CITS_BLE_TX_QUEUE_DEPTH, sizeof(uint8_t));
+    tx_free_queue = xQueueCreate(LP_BLE_TX_QUEUE_DEPTH, sizeof(uint8_t));
+    tx_capture_queue = xQueueCreate(LP_BLE_TX_QUEUE_DEPTH, sizeof(uint8_t));
+    tx_control_queue = xQueueCreate(LP_BLE_TX_QUEUE_DEPTH, sizeof(uint8_t));
     if (tx_free_queue == NULL || tx_capture_queue == NULL || tx_control_queue == NULL) {
         return ESP_ERR_NO_MEM;
     }
-    for (uint8_t i = 0; i < CITS_BLE_TX_QUEUE_DEPTH; ++i) {
+    for (uint8_t i = 0; i < LP_BLE_TX_QUEUE_DEPTH; ++i) {
         if (xQueueSend(tx_free_queue, &i, 0) != pdTRUE) return ESP_FAIL;
     }
 
@@ -774,8 +812,8 @@ esp_err_t cits_ble_init(cits_ble_rx_callback_t callback)
     ble_npl_event_init(&touch_cancel_event, on_touch_cancel, NULL);
     ble_npl_callout_init(&enrollment_timer, nimble_port_get_dflt_eventq(), on_enrollment_timeout, NULL);
 #if !CONFIG_SECURE_BOOT
-    display_passkey = cits_ui_has_display();
-    local_enrollment = display_passkey && cits_ui_has_touch();
+    display_passkey = lp_ui_has_display();
+    local_enrollment = display_passkey && lp_ui_has_touch();
 #endif
 
     ble_hs_cfg.reset_cb = on_reset;
@@ -792,15 +830,13 @@ esp_err_t cits_ble_init(cits_ble_rx_callback_t callback)
     ble_svc_gap_init();
     ble_svc_gatt_init();
 
-    const char *name = CITS_BLE_DEVICE_NAME;
-#if CONFIG_CITS_UI
+    const char *name = LP_BLE_DEVICE_NAME;
     static char display_name[24];
     char id[8];
-    if (cits_ble_short_id(id)) {
-        snprintf(display_name, sizeof(display_name), "Lanephase %s", id);
+    if (lp_ble_short_id(id)) {
+        snprintf(display_name, sizeof(display_name), LP_BLE_DEVICE_NAME " %s", id);
         name = display_name;
     }
-#endif
     int rc = ble_svc_gap_device_name_set(name);
     if (rc != 0) return ESP_FAIL;
     rc = ble_gatts_count_cfg(services);
@@ -809,14 +845,14 @@ esp_err_t cits_ble_init(cits_ble_rx_callback_t callback)
     if (rc != 0) return ESP_FAIL;
 
     ble_store_config_init();
-    if (xTaskCreate(tx_task, "cits_ble_tx", 4096, NULL, 3, &tx_task_handle) != pdPASS) {
+    if (xTaskCreate(tx_task, "lp_ble_tx", 4096, NULL, 3, &tx_task_handle) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
     nimble_port_freertos_init(host_task);
     return ESP_OK;
 }
 
-void cits_ble_begin_enrollment(void)
+void lp_ble_begin_enrollment(void)
 {
     // Enrollment and all bond-store operations run on the NimBLE host task.
     ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &enroll_event);
@@ -826,40 +862,40 @@ static void enroll_on_host(struct ble_npl_event *event)
 {
     (void)event;
     if (!owner_store_ready || delete_other_bonds(owner_valid ? &owner : NULL) != 0) {
-        cits_rs_enroll_done(ESP_FAIL);
+        lp_rs_enroll_done(ESP_FAIL);
         return;
     }
     link_secured = false;
     invalidate_session();
-    if (conn_handle != CITS_BLE_INVALID_CONN_HANDLE) {
+    if (conn_handle != LP_BLE_INVALID_CONN_HANDLE) {
         (void)ble_gap_terminate(conn_handle, BLE_ERR_REM_USER_CONN_TERM);
     }
-    enrollment_conn_handle = CITS_BLE_INVALID_CONN_HANDLE;
+    enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
     arm_enrollment(ENROLLMENT_OVER_USB);
-    cits_rs_enroll_done(ESP_OK);
+    lp_rs_enroll_done(ESP_OK);
 }
 
-uint32_t cits_ble_epoch(void) { return atomic_load(&connection_epoch); }
+uint32_t lp_ble_epoch(void) { return atomic_load(&connection_epoch); }
 
-bool cits_ble_session_ready(uint32_t epoch)
+bool lp_ble_session_ready(uint32_t epoch)
 {
-    return link_secured && notify_enabled && conn_handle != CITS_BLE_INVALID_CONN_HANDLE &&
-           epoch == cits_ble_epoch();
+    return link_secured && notify_enabled && conn_handle != LP_BLE_INVALID_CONN_HANDLE &&
+           epoch == lp_ble_epoch();
 }
 
-bool cits_ble_credential_ready(uint32_t epoch)
+bool lp_ble_credential_ready(uint32_t epoch)
 {
-    return cits_ble_session_ready(epoch) && owner_authenticated;
+    return lp_ble_session_ready(epoch) && owner_authenticated;
 }
 
 static bool write_for_epoch(const uint8_t *data, size_t len, bool control, uint32_t epoch)
 {
     const uint16_t handle = conn_handle;
-    if (data == NULL || len == 0 || len > CITS_BLE_MAX_WRITE_LEN ||
-        handle == CITS_BLE_INVALID_CONN_HANDLE || !cits_ble_session_ready(epoch)) return false;
+    if (data == NULL || len == 0 || len > LP_BLE_MAX_WRITE_LEN ||
+        handle == LP_BLE_INVALID_CONN_HANDLE || !lp_ble_session_ready(epoch)) return false;
 
     uint8_t slot_index;
-    if ((!control && uxQueueMessagesWaiting(tx_free_queue) <= CITS_BLE_CONTROL_RESERVE) ||
+    if ((!control && uxQueueMessagesWaiting(tx_free_queue) <= LP_BLE_CONTROL_RESERVE) ||
         xQueueReceive(tx_free_queue, &slot_index, 0) != pdTRUE) return false;
 
     ble_tx_slot_t *slot = &tx_slots[slot_index];
@@ -880,19 +916,19 @@ static bool write_for_epoch(const uint8_t *data, size_t len, bool control, uint3
     return true;
 }
 
-bool cits_ble_write(const uint8_t *data, size_t len, bool control)
+bool lp_ble_write(const uint8_t *data, size_t len, bool control)
 {
-    const uint32_t epoch = cits_ble_epoch();
-    if (!cits_ble_session_ready(epoch)) return true;
+    const uint32_t epoch = lp_ble_epoch();
+    if (!lp_ble_session_ready(epoch)) return true;
     return write_for_epoch(data, len, control, epoch);
 }
 
-bool cits_ble_write_reply(const uint8_t *data, size_t len, uint32_t epoch)
+bool lp_ble_write_reply(const uint8_t *data, size_t len, uint32_t epoch)
 {
     return write_for_epoch(data, len, true, epoch);
 }
 
-void cits_ble_get_stats(cits_ble_stats_t *out)
+void lp_ble_get_stats(lp_ble_stats_t *out)
 {
     if (out == NULL) return;
     memset(out, 0, sizeof(*out));
@@ -900,16 +936,16 @@ void cits_ble_get_stats(cits_ble_stats_t *out)
     out->notifications_total = atomic_load(&tx_notifications_total);
     out->notify_failures_total = atomic_load(&tx_notify_failures_total);
     out->capture_packets_total = atomic_load(&tx_capture_packets_total);
-    out->queue_capacity = CITS_BLE_TX_QUEUE_DEPTH;
+    out->queue_capacity = LP_BLE_TX_QUEUE_DEPTH;
     if (tx_free_queue != NULL) {
         const UBaseType_t free_slots = uxQueueMessagesWaiting(tx_free_queue);
-        out->queue_depth = free_slots <= CITS_BLE_TX_QUEUE_DEPTH
-            ? CITS_BLE_TX_QUEUE_DEPTH - (uint32_t)free_slots : 0;
+        out->queue_depth = free_slots <= LP_BLE_TX_QUEUE_DEPTH
+            ? LP_BLE_TX_QUEUE_DEPTH - (uint32_t)free_slots : 0;
     }
     const uint16_t handle = conn_handle;
-    if (handle != CITS_BLE_INVALID_CONN_HANDLE) out->flags |= CITS_BLE_STATS_CONNECTED;
-    if (notify_enabled) out->flags |= CITS_BLE_STATS_NOTIFY_ENABLED;
-    if (link_secured) out->flags |= CITS_BLE_STATS_SECURED;
+    if (handle != LP_BLE_INVALID_CONN_HANDLE) out->flags |= LP_BLE_STATS_CONNECTED;
+    if (notify_enabled) out->flags |= LP_BLE_STATS_NOTIFY_ENABLED;
+    if (link_secured) out->flags |= LP_BLE_STATS_SECURED;
     out->mtu = atomic_load(&current_mtu);
     out->conn_interval = atomic_load(&current_conn_interval);
     out->conn_latency = atomic_load(&current_conn_latency);

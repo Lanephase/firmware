@@ -1,7 +1,7 @@
 use std::{env, fs, path::PathBuf};
 fn main() {
-    println!("cargo:rerun-if-env-changed=CITS_SDKCONFIG");
-    let config = env::var("CITS_SDKCONFIG")
+    println!("cargo:rerun-if-env-changed=LP_SDKCONFIG");
+    let config = env::var("LP_SDKCONFIG")
         .ok()
         .map(|p| {
             println!("cargo:rerun-if-changed={p}");
@@ -15,14 +15,14 @@ fn main() {
             .map(|v| v.parse().expect("numeric Kconfig option"))
             .unwrap_or(default)
     };
-    let max_packet = value("CITS_MAX_PACKET_BYTES", 2352);
-    let rx = value("CITS_PACKET_POOL_SIZE", 8);
-    let tx = value("CITS_TX_POOL_SIZE", 4);
-    let freq = value("CITS_RX_FREQUENCY_MHZ", 5900);
-    let rx_only = config.lines().any(|l| l == "CONFIG_CITS_RX_ONLY=y");
+    let max_packet = value("LP_MAX_PACKET_BYTES", 2352);
+    let rx = value("LP_PACKET_POOL_SIZE", 8);
+    let tx = value("LP_TX_POOL_SIZE", 4);
+    let freq = value("LP_RX_FREQUENCY_MHZ", 5900);
+    let rx_only = config.lines().any(|l| l == "CONFIG_LP_RX_ONLY=y");
     let broadcast = !config
         .lines()
-        .any(|l| l == "# CONFIG_CITS_BROADCAST_ONLY is not set");
+        .any(|l| l == "# CONFIG_LP_BROADCAST_ONLY is not set");
     assert!((512..=4096).contains(&max_packet));
     assert!((4..=64).contains(&rx) && (2..=32).contains(&tx));
     assert!(

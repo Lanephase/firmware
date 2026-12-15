@@ -77,8 +77,8 @@ git clone https://github.com/Lanephase/firmware.git
 cd firmware/firmware
 docker build -t lanephase-c5 .
 docker run --rm -v "$PWD:/project" -w /project \
-  -e CITS_BOARD=waveshare-c5-touch-lcd-169 \
-  -e CITS_VARIANT=rx-only \
+  -e LP_BOARD=waveshare-c5-touch-lcd-169 \
+  -e LP_VARIANT=rx-only \
   lanephase-c5 ./scripts/build.sh
 ```
 

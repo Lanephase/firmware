@@ -88,7 +88,7 @@ static bool setup_brightness(void)
     return ledc_timer_config(&timer) == ESP_OK && ledc_channel_config(&channel) == ESP_OK;
 }
 
-esp_err_t cits_ui_board_init(cits_ui_display_t *out)
+esp_err_t lp_ui_board_init(lp_ui_display_t *out)
 {
     const i2c_master_bus_config_t i2c_config = {
         .i2c_port = I2C_NUM_0, .sda_io_num = I2C_SDA, .scl_io_num = I2C_SCL,
@@ -139,7 +139,7 @@ esp_err_t cits_ui_board_init(cits_ui_display_t *out)
     };
     display = lvgl_port_add_disp(&display_config);
     ESP_GOTO_ON_FALSE(display, ESP_ERR_NO_MEM, fail, TAG, "draw buffer");
-    *out = (cits_ui_display_t){
+    *out = (lp_ui_display_t){
         .display = display, .touch = attach_touch(bus, display), .board_name = "C5 Touch 1.69",
     };
     if (setup_brightness()) {

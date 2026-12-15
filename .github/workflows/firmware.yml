@@ -101,10 +101,10 @@ jobs:
         run: docker build --tag lanephase-firmware-ci firmware
       - name: Verify the selected image
         env:
-          CITS_BOARD: ${{ matrix.board }}
+          LP_BOARD: ${{ matrix.board }}
           PROFILE: ${{ matrix.profile }}
         run: |
-          docker run --rm -e CITS_BOARD -v "$GITHUB_WORKSPACE/firmware:/project" \
+          docker run --rm -e LP_BOARD -v "$GITHUB_WORKSPACE/firmware:/project" \
             lanephase-firmware-ci bash scripts/ci_build.sh "$PROFILE"
 
   ci-success:
