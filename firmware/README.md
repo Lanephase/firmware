@@ -221,7 +221,8 @@ needs a handler for that scheme to open its setup flow.
 
 Touch receivers ask for a language before the first local enrollment
 window. The choice is stored as one byte in NVS (namespace `cits-ui`, key
-`language`, 1 English, 2 German). Missing or invalid values trigger setup.
+`language`, 1 English, 2 German, 3 French, 4 Spanish,
+5 Dutch, 6 European Portuguese, 7 Polish). Missing or invalid values trigger setup.
 Headless receivers start as before. OTA and error screens take priority.
 
 Display builds expose optional encrypted write-with-response characteristic
@@ -240,7 +241,7 @@ a shipped numeric ID. Resolve any ID collision before merging parallel additions
 Use explicit `\n` breaks in two-line fields. Run `python3 scripts/ui_catalog.py`
 to check completeness, character coverage and estimated widths on the 240 × 280
 display. For missing characters follow the [font instructions](main/ui/fonts/README.md).
-Build normally. CMake generates read-only tables for the paginated picker and BLE
+Build normally. CMake generates read-only tables for the scrolling language picker and BLE
 lookup. The device needs no JSON parser. Verify the rendered views before shipping.
 Also add the matching localization in Xcode. The current layout supports
 left-to-right text and available Montserrat glyphs. Regional variants share one

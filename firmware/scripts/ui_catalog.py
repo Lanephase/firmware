@@ -120,7 +120,7 @@ def quote(text):
 
 def render(data):
     strings = data["strings"]
-    lines = ["    {", f'        .name = {quote(data["name"])},']
+    lines = ["    {"]
     lines.extend(f"        .{k} = {quote(strings[k])}," for k in LABELS)
     for action in ACTIONS:
         lines.append(f'        .actions[CITS_ACTION_{action.upper()}] = {quote(strings["action." + action])},')
@@ -152,7 +152,9 @@ def main():
             args.out.mkdir(exist_ok=True, parents=True)
             rows = "".join(f'    {{ {d["id"]}, "{tag}" }},\n' for tag, d in catalog)
             (args.out / "languages.inc").write_text(rows, encoding="utf-8")
+            options = quote("\n".join(d["name"] for _, d in catalog))
             (args.out / "translations.inc").write_text(
+                f"static const char language_names[] = {options};\n"
                 "static const struct translation translations[] = {\n"
                 + "".join(render(d) for _, d in catalog) + "};\n", encoding="utf-8")
         else:

@@ -13,8 +13,13 @@ PROGRAM = r"""
 
 int main(void)
 {
-    assert(cits_language_decode((const uint8_t *)"en") == 1);
-    assert(cits_language_decode((const uint8_t *)"de") == 2);
+    // Existing devices persist these IDs across upgrades.
+    const char *tags[] = {"en", "de", "fr", "es", "nl", "pt", "pl"};
+    for (unsigned i = 0; i < sizeof(tags) / sizeof(tags[0]); ++i) {
+        cits_language_t id = cits_language_decode((const uint8_t *)tags[i]);
+        assert(id == i + 1);
+        assert(cits_language_at(cits_language_index(id)) == id);
+    }
     assert(cits_language_decode((const uint8_t *)"xx") == CITS_LANG_UNSET);
     assert(cits_ui_first_run(CITS_SCREEN_READY, true) == CITS_SCREEN_LANGUAGE);
     assert(cits_ui_first_run(CITS_SCREEN_READY, false) == CITS_SCREEN_READY);

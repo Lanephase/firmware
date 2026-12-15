@@ -9,6 +9,7 @@ menu "CITS-to-go Configuration"
         bool
         select LV_CONF_MINIMAL
         select LV_USE_LABEL
+        select LV_USE_ROLLER
         select LV_USE_IMAGE
         select LV_USE_CANVAS
         select LV_USE_QRCODE

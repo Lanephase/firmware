@@ -75,7 +75,7 @@ static struct {
     uint32_t last_touch_ms;
     lv_indev_read_cb_t original_touch_read;
     cits_ui_screen_t active;
-    unsigned scale, language_page;
+    unsigned scale;
     int x_offset, y_offset;
     char device[12], version[32];
 } ui;
@@ -86,7 +86,7 @@ struct view {
 };
 
 struct translation {
-    const char *name, *prompt, *firmware, *board, *pair, *keep_on, *boot;
+    const char *prompt, *firmware, *board, *pair, *keep_on, *boot;
     const char *select_device, *passcode, *reception, *duration, *rx, *rate, *no_radio;
     const char *actions[CITS_ACTION_RESTART + 1];
     struct view views[CITS_SCREEN_LANGUAGE + 1];
@@ -350,55 +350,47 @@ static void finish_notice(void)
 static void choose_language(lv_event_t *event)
 {
     if (!cits_ui_needs_language()) return;
-    cits_ui_set_language((cits_language_t)(uintptr_t)lv_event_get_user_data(event));
+    lv_obj_t *roller = lv_event_get_user_data(event);
+    cits_language_t id = cits_language_at(lv_roller_get_selected(roller));
+    if (!id) return;
+    cits_ui_set_language(id);
 #if CONFIG_CITS_AUTO_PAIR_UNOWNED
     if (snapshot().pairing.link == CITS_LINK_READY) cits_ble_touch_enrollment(true);
 #endif
 }
 
-static void language_button(int y, cits_language_t value, const char *name)
+static void preview_language(lv_event_t *event)
 {
-    lv_obj_t *target = box(12, y, 216, 60, 10, SURFACE);
-    lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(target, choose_language, LV_EVENT_CLICKED, (void *)(uintptr_t)value);
-    lv_obj_set_style_bg_color(target, lv_color_hex(DIVIDER), LV_STATE_PRESSED);
-    label(12, y + 18, 216, 20, TEXT, LV_TEXT_ALIGN_CENTER, name);
-}
-
-static void change_page(lv_event_t *event)
-{
-    if (!cits_ui_needs_language()) return;
-    ui.language_page = (uintptr_t)lv_event_get_user_data(event);
-    ui.drawn = false;
-}
-
-static void page_button(int x, unsigned page, const char *symbol)
-{
-    lv_obj_t *target = box(x, 224, 64, 44, 10, SURFACE);
-    lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(target, change_page, LV_EVENT_CLICKED, (void *)(uintptr_t)page);
-    label(x, 234, 64, 20, TEXT, LV_TEXT_ALIGN_CENTER, symbol);
+    unsigned index = lv_roller_get_selected(lv_event_get_target(event));
+    if (index < sizeof(translations) / sizeof(translations[0]))
+        lv_label_set_text(lv_event_get_user_data(event), translations[index].prompt);
 }
 
 static void draw_languages(void)
 {
-    const unsigned count = sizeof(translations) / sizeof(translations[0]);
-    unsigned first = ui.language_page * 2;
-    if (count <= 2) {
-        label(12, 42, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, translations[0].prompt);
-        if (count == 2)
-            label(12, 73, 216, 20, MUTED, LV_TEXT_ALIGN_LEFT, translations[1].prompt);
-    } else {
-        label(12, 42, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, translations[first].prompt);
-        char pages[12];
-        snprintf(pages, sizeof(pages), "%u / %u", ui.language_page + 1, (count + 1) / 2);
-        label(76, 237, 88, 14, TEXT, LV_TEXT_ALIGN_CENTER, pages);
-        if (first) page_button(12, ui.language_page - 1, "<");
-        if (first + 2 < count) page_button(164, ui.language_page + 1, ">");
-    }
-    for (unsigned i = first; i < first + 2 && i < count; ++i)
-        language_button((count <= 2 ? 115 : 81) + (i - first) * 72,
-                        cits_language_at(i), translations[i].name);
+    lv_obj_t *prompt = label(12, 40, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, translations[0].prompt);
+    lv_obj_t *roller = lv_roller_create(ui.screen);
+    lv_obj_remove_style_all(roller);
+    place(roller, 12, 76);
+    lv_obj_set_width(roller, unit(216));
+    lv_obj_set_style_text_font(roller, font(20), 0);
+    lv_obj_set_style_text_align(roller, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_style_text_line_space(roller, unit(18), 0);
+    lv_obj_set_style_text_color(roller, lv_color_hex(MUTED), 0);
+    lv_obj_set_style_bg_color(roller, lv_color_hex(SURFACE), LV_PART_SELECTED);
+    lv_obj_set_style_bg_opa(roller, LV_OPA_COVER, LV_PART_SELECTED);
+    lv_obj_set_style_radius(roller, unit(10), LV_PART_SELECTED);
+    lv_obj_set_style_text_color(roller, lv_color_hex(LIME), LV_PART_SELECTED);
+    lv_obj_set_style_anim_duration(roller, 150, 0);
+    lv_roller_set_options(roller, language_names, LV_ROLLER_MODE_INFINITE);
+    lv_roller_set_visible_row_count(roller, 3);
+    lv_obj_add_event_cb(roller, preview_language, LV_EVENT_VALUE_CHANGED, prompt);
+
+    lv_obj_t *confirm = box(12, 212, 216, 56, 10, LIME);
+    lv_obj_add_flag(confirm, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_style_bg_color(confirm, lv_color_hex(MINT), LV_STATE_PRESSED);
+    lv_obj_add_event_cb(confirm, choose_language, LV_EVENT_CLICKED, roller);
+    label(12, 228, 216, 20, INK, LV_TEXT_ALIGN_CENTER, "OK");
 }
 
 static void draw(cits_ui_screen_t screen, const cits_ui_state_t *state)
