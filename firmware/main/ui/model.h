@@ -50,6 +50,9 @@ uint32_t cits_ui_seconds_left(uint32_t now_ms, uint32_t deadline_ms);
 uint8_t cits_ui_progress(uint32_t received, uint32_t total);
 
 // Stable NVS values. Zero means no language has been chosen yet.
-typedef enum { CITS_LANG_UNSET, CITS_LANG_EN, CITS_LANG_DE } cits_language_t;
+typedef uint8_t cits_language_t;
+enum { CITS_LANG_UNSET = 0 };
+int cits_language_index(cits_language_t id);
+cits_language_t cits_language_at(unsigned index);
 cits_language_t cits_language_decode(const uint8_t tag[2]);
 cits_ui_screen_t cits_ui_first_run(cits_ui_screen_t screen, bool needs_language);

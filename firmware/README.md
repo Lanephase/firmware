@@ -219,17 +219,32 @@ enrollment, link status, C-ITS receive rate, device information and update
 status from firmware state. The pairing QR encodes `lanephase://`. The app
 needs a handler for that scheme to open its setup flow.
 
-Touch receivers ask for English or Deutsch before the first local enrollment
+Touch receivers ask for a language before the first local enrollment
 window. The choice is stored as one byte in NVS (namespace `cits-ui`, key
 `language`, 1 English, 2 German). Missing or invalid values trigger setup.
 Headless receivers start as before. OTA and error screens take priority.
 
 Display builds expose optional encrypted write-with-response characteristic
 `4C500001-F97F-4EF3-B519-4E6F805C4F7D` on the existing BLE service. Only
-the secured owner connection can write the two ASCII bytes `en` or `de`.
+the secured owner connection can write a supported two-letter language code.
 After identifying a display-capable receiver the app sends its effective
 localization on connection or recovery. The LVGL task applies the preference
 and saves changes. No CTG1 frame or OTA command is involved.
+
+#### Add a display language
+
+From the firmware directory, run `python3 scripts/ui_catalog.py --new fr --name Français`
+and translate the blank entries in `main/ui/locales/fr.json` using `en.json` as a reference.
+Use a lowercase ISO 639-1 filename and the native name. Never change or reuse
+a shipped numeric ID. Resolve any ID collision before merging parallel additions.
+Use explicit `\n` breaks in two-line fields. Run `python3 scripts/ui_catalog.py`
+to check completeness, character coverage and estimated widths on the 240 × 280
+display. For missing characters follow the [font instructions](main/ui/fonts/README.md).
+Build normally. CMake generates read-only tables for the paginated picker and BLE
+lookup. The device needs no JSON parser. Verify the rendered views before shipping.
+Also add the matching localization in Xcode. The current layout supports
+left-to-right text and available Montserrat glyphs. Regional variants share one
+language code.
 
 Development builds open an enrollment window on an unowned startup. The
 Waveshare display shows the six-digit BLE passkey during that window. Touch

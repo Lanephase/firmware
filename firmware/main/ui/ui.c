@@ -32,7 +32,6 @@ static _Atomic bool display_ready;
 static _Atomic bool touch_ready;
 static _Atomic cits_language_t requested_language;
 static cits_language_t language, persisted_language;
-#define TR(de, en) (language == CITS_LANG_DE ? (de) : (en))
 
 bool cits_ui_needs_language(void)
 {
@@ -41,7 +40,7 @@ bool cits_ui_needs_language(void)
 
 void cits_ui_set_language(cits_language_t value)
 {
-    if (value == CITS_LANG_DE || value == CITS_LANG_EN) atomic_store(&requested_language, value);
+    if (cits_language_index(value) >= 0) atomic_store(&requested_language, value);
 }
 
 // LVGL owns flash access for the preference. Never block the NimBLE host.
@@ -51,7 +50,7 @@ static void load_language(void)
     uint8_t value = 0;
     if (nvs_open(OTA_NAMESPACE, NVS_READONLY, &nvs) == ESP_OK) {
         if (nvs_get_u8(nvs, "language", &value) == ESP_OK &&
-            (value == CITS_LANG_DE || value == CITS_LANG_EN)) persisted_language = value;
+            (cits_language_index(value) >= 0)) persisted_language = value;
         nvs_close(nvs);
     }
     atomic_store(&requested_language, persisted_language);
@@ -76,7 +75,7 @@ static struct {
     uint32_t last_touch_ms;
     lv_indev_read_cb_t original_touch_read;
     cits_ui_screen_t active;
-    unsigned scale;
+    unsigned scale, language_page;
     int x_offset, y_offset;
     char device[12], version[32];
 } ui;
@@ -86,49 +85,15 @@ struct view {
     uint32_t color;
 };
 
-static const struct view english[CITS_SCREEN_LANGUAGE + 1] = {
-    [CITS_SCREEN_READY] = { "Ready to pair", NULL, "Open Lanephase", "Start pairing on the\nreceiver.", AMBER },
-    [CITS_SCREEN_WAITING] = { "Waiting for\nLanephase", NULL, "Pairing saved", "Reconnects automatically.", MUTED },
-    [CITS_SCREEN_PAIRING] = { "Pair receiver", NULL, NULL, NULL, AMBER },
-    [CITS_SCREEN_SECURING] = { "Securing link", NULL, "Bluetooth LE", "Checking connection", AMBER },
-    [CITS_SCREEN_CONNECTED] = { "Connected", "Bluetooth LE · encrypted", NULL, NULL, MINT },
-    [CITS_SCREEN_NO_DATA] = { "Connected", "Bluetooth LE · encrypted", NULL, NULL, MINT },
-    [CITS_SCREEN_EXPIRED] = { "Pairing expired", NULL, "Code expired", "Pair again for a new code.", AMBER },
-    [CITS_SCREEN_FAILED] = { "Pairing failed", NULL, "Try again", "Add the receiver again\nin Lanephase.", RED },
-    [CITS_SCREEN_USB_REQUIRED] = { "Enable pairing", NULL, "USB required", "Enable pairing over USB.", AMBER },
-    [CITS_SCREEN_USB_OPEN] = { "Pairing enabled", NULL, "USB approval active", "Select the receiver\nin Lanephase.", AMBER },
-    [CITS_SCREEN_ERROR] = { "Receiver error", NULL, "Startup failed", "Open USB diagnostics.", RED },
-    [CITS_SCREEN_INFO] = { "Device info", NULL, NULL, NULL, MUTED },
-    [CITS_SCREEN_RECEIVING] = { "Update", "Transferring firmware", NULL, NULL, MUTED },
-    [CITS_SCREEN_VERIFYING] = { "Verifying\nsignature", NULL, "Transfer complete", "Checking signature", MUTED },
-    [CITS_SCREEN_STAGED] = { "Update ready", NULL, "Signature verified", "Restart to apply.", MINT },
-    [CITS_SCREEN_BOOTING] = { "Restarting", NULL, "Signature verified", "Loading new firmware.", MUTED },
-    [CITS_SCREEN_REJECTED] = { "Update rejected", NULL, "Invalid firmware", "Previous version active.", RED },
-    [CITS_SCREEN_INTERRUPTED] = { "Update stopped", NULL, "Transfer interrupted", "Retry in Lanephase.", MUTED },
-    [CITS_SCREEN_ROLLBACK] = { "Update reverted", NULL, "Previous version", NULL, RED },
+struct translation {
+    const char *name, *prompt, *firmware, *board, *pair, *keep_on, *boot;
+    const char *select_device, *passcode, *reception, *duration, *rx, *rate, *no_radio;
+    const char *actions[CITS_ACTION_RESTART + 1];
+    struct view views[CITS_SCREEN_LANGUAGE + 1];
 };
 
-static const struct view german[CITS_SCREEN_LANGUAGE + 1] = {
-    [CITS_SCREEN_READY] = { "Bereit zum\nKoppeln", NULL, "Lanephase öffnen", "Am Empfänger\nKopplung starten.", AMBER },
-    [CITS_SCREEN_WAITING] = { "Warte auf\nLanephase", NULL, "Kopplung gespeichert", "Automatischer\nVerbindungsaufbau.", MUTED },
-    [CITS_SCREEN_PAIRING] = { "Gerät koppeln", NULL, NULL, NULL, AMBER },
-    [CITS_SCREEN_SECURING] = { "Verbindung\nwird geprüft", NULL, "Bluetooth LE", "Sicherung läuft", AMBER },
-    [CITS_SCREEN_CONNECTED] = { "Verbunden", "BLE · verschlüsselt", NULL, NULL, MINT },
-    [CITS_SCREEN_NO_DATA] = { "Verbunden", "BLE · verschlüsselt", NULL, NULL, MINT },
-    [CITS_SCREEN_EXPIRED] = { "Kopplung\nabgelaufen", NULL, "Code abgelaufen", "Für einen neuen Code\nerneut koppeln.", AMBER },
-    [CITS_SCREEN_FAILED] = { "Kopplung\nfehlgeschlagen", NULL, "Neuer Versuch", "Gerät in Lanephase\nerneut hinzufügen.", RED },
-    [CITS_SCREEN_USB_REQUIRED] = { "Kopplung\nfreigeben", NULL, "USB benötigt", "Empfänger per USB\nzur Kopplung freigeben.", AMBER },
-    [CITS_SCREEN_USB_OPEN] = { "Kopplung\nfreigegeben", NULL, "USB-Freigabe aktiv", "Empfänger in Lanephase\nauswählen.", AMBER },
-    [CITS_SCREEN_ERROR] = { "Empfängerfehler", NULL, "Start fehlgeschlagen", "USB-Diagnose öffnen.", RED },
-    [CITS_SCREEN_INFO] = { "Geräteinfo", NULL, NULL, NULL, MUTED },
-    [CITS_SCREEN_RECEIVING] = { "Update", "Wird übertragen", NULL, NULL, MUTED },
-    [CITS_SCREEN_VERIFYING] = { "Signatur\nwird geprüft", NULL, "Übertragung fertig", "Signaturprüfung läuft", MUTED },
-    [CITS_SCREEN_STAGED] = { "Update bereit", NULL, "Signatur geprüft", "Zum Übernehmen\nneu starten.", MINT },
-    [CITS_SCREEN_BOOTING] = { "Startet neu", NULL, "Signatur geprüft", "Lade neue Firmware.", MUTED },
-    [CITS_SCREEN_REJECTED] = { "Update\nabgelehnt", NULL, "Firmware ungültig", "Bisherige Version aktiv.", RED },
-    [CITS_SCREEN_INTERRUPTED] = { "Update\nabgebrochen", NULL, "Übertragung beendet", "Erneut über Lanephase.", MUTED },
-    [CITS_SCREEN_ROLLBACK] = { "Update\nzurückgesetzt", NULL, "Vorige Version aktiv", NULL, RED },
-};
+#include "translations.inc"
+static const struct translation *copy = &translations[0];
 
 static uint32_t now_ms(void)
 {
@@ -330,16 +295,6 @@ static void click(lv_event_t *event)
 
 static void button(cits_ui_screen_t screen, bool touch)
 {
-    static const char *const actions_en[] = {
-        [CITS_ACTION_INFO] = "Device info", [CITS_ACTION_BACK] = "Back",
-        [CITS_ACTION_PAIR] = "Pair again", [CITS_ACTION_CANCEL_PAIR] = "Cancel",
-        [CITS_ACTION_RESTART] = "Restart",
-    };
-    static const char *const titles[] = {
-        [CITS_ACTION_INFO] = "Geräteinfo", [CITS_ACTION_BACK] = "Zurück",
-        [CITS_ACTION_PAIR] = "Erneut koppeln", [CITS_ACTION_CANCEL_PAIR] = "Abbrechen",
-        [CITS_ACTION_RESTART] = "Neu starten",
-    };
     cits_ui_action_t action = cits_ui_action(screen, touch);
     if (!action) return;
     bool pairing = screen == CITS_SCREEN_PAIRING;
@@ -349,7 +304,7 @@ static void button(cits_ui_screen_t screen, bool touch)
     lv_obj_add_event_cb(target, click, LV_EVENT_CLICKED, (void *)(uintptr_t)action);
     lv_obj_set_style_bg_color(target, lv_color_hex(DIVIDER), LV_STATE_PRESSED);
     if (pairing) box(12, 222, 216, 48, 10, SURFACE);
-    const char *title = screen == CITS_SCREEN_READY ? TR("Koppeln", "Pair") : TR(titles[action], actions_en[action]);
+    const char *title = screen == CITS_SCREEN_READY ? copy->pair : copy->actions[action];
     label(12, pairing ? 236 : 229, 216, 20, TEXT, LV_TEXT_ALIGN_CENTER, title);
 }
 
@@ -389,7 +344,7 @@ static bool qr_code(void)
 static void finish_notice(void)
 {
     box(12, 216, 216, 1, 0, DIVIDER);
-    label(12, 229, 216, 16, TEXT, LV_TEXT_ALIGN_LEFT, TR("Nicht ausschalten", "Keep receiver on"));
+    label(12, 229, 216, 16, TEXT, LV_TEXT_ALIGN_LEFT, copy->keep_on);
 }
 
 static void choose_language(lv_event_t *event)
@@ -410,6 +365,42 @@ static void language_button(int y, cits_language_t value, const char *name)
     label(12, y + 18, 216, 20, TEXT, LV_TEXT_ALIGN_CENTER, name);
 }
 
+static void change_page(lv_event_t *event)
+{
+    if (!cits_ui_needs_language()) return;
+    ui.language_page = (uintptr_t)lv_event_get_user_data(event);
+    ui.drawn = false;
+}
+
+static void page_button(int x, unsigned page, const char *symbol)
+{
+    lv_obj_t *target = box(x, 224, 64, 44, 10, SURFACE);
+    lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(target, change_page, LV_EVENT_CLICKED, (void *)(uintptr_t)page);
+    label(x, 234, 64, 20, TEXT, LV_TEXT_ALIGN_CENTER, symbol);
+}
+
+static void draw_languages(void)
+{
+    const unsigned count = sizeof(translations) / sizeof(translations[0]);
+    unsigned first = ui.language_page * 2;
+    if (count <= 2) {
+        label(12, 42, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, translations[0].prompt);
+        if (count == 2)
+            label(12, 73, 216, 20, MUTED, LV_TEXT_ALIGN_LEFT, translations[1].prompt);
+    } else {
+        label(12, 42, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, translations[first].prompt);
+        char pages[12];
+        snprintf(pages, sizeof(pages), "%u / %u", ui.language_page + 1, (count + 1) / 2);
+        label(76, 237, 88, 14, TEXT, LV_TEXT_ALIGN_CENTER, pages);
+        if (first) page_button(12, ui.language_page - 1, "<");
+        if (first + 2 < count) page_button(164, ui.language_page + 1, ">");
+    }
+    for (unsigned i = first; i < first + 2 && i < count; ++i)
+        language_button((count <= 2 ? 115 : 81) + (i - first) * 72,
+                        cits_language_at(i), translations[i].name);
+}
+
 static void draw(cits_ui_screen_t screen, const cits_ui_state_t *state)
 {
     lv_obj_clean(ui.screen);
@@ -417,19 +408,16 @@ static void draw(cits_ui_screen_t screen, const cits_ui_state_t *state)
     ui.qr_buffer = NULL;
     memset(ui.line, 0, sizeof(ui.line));
     ui.progress = NULL;
-    const struct view *view = TR(&german[screen], &english[screen]);
+    const struct view *view = &copy->views[screen];
     if (screen == CITS_SCREEN_LANGUAGE) {
         header(LIME);
-        label(12, 42, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, "Language");
-        label(12, 73, 216, 20, MUTED, LV_TEXT_ALIGN_LEFT, "Sprache");
-        language_button(115, CITS_LANG_EN, "English");
-        language_button(187, CITS_LANG_DE, "Deutsch");
+        draw_languages();
         return;
     }
     if (screen == CITS_SCREEN_BOOT) {
         logo(48, 70, 144);
         label(12, 160, 216, 36, TEXT, LV_TEXT_ALIGN_CENTER, "Lanephase");
-        label(12, 201, 216, 16, MUTED, LV_TEXT_ALIGN_CENTER, TR("Empfänger startet", "Starting receiver"));
+        label(12, 201, 216, 16, MUTED, LV_TEXT_ALIGN_CENTER, copy->boot);
         return;
     }
     header(screen == CITS_SCREEN_INFO && state->pairing.link == CITS_LINK_CONNECTED ? MINT : view->color);
@@ -444,9 +432,9 @@ static void draw(cits_ui_screen_t screen, const cits_ui_state_t *state)
     switch (screen) {
         case CITS_SCREEN_PAIRING:
             if (!qr_code()) {
-                label(12, 72, 125, 16, MUTED, LV_TEXT_ALIGN_LEFT, TR("In Lanephase\nauswählen.", "Select in\nLanephase."));
+                label(12, 72, 125, 16, MUTED, LV_TEXT_ALIGN_LEFT, copy->select_device);
             }
-            label(141, 68, 87, 14, MUTED, LV_TEXT_ALIGN_RIGHT, TR("Einmalcode", "Passcode"));
+            label(141, 68, 87, 14, MUTED, LV_TEXT_ALIGN_RIGHT, copy->passcode);
             ui.line[0] = label(147, 85, 81, 44, AMBER, LV_TEXT_ALIGN_RIGHT, "");
             ui.line[1] = label(147, 126, 81, 44, AMBER, LV_TEXT_ALIGN_RIGHT, "");
             ui.line[2] = label(147, 169, 81, 28, MUTED, LV_TEXT_ALIGN_RIGHT, "");
@@ -469,21 +457,21 @@ static void draw(cits_ui_screen_t screen, const cits_ui_state_t *state)
         case CITS_SCREEN_NO_DATA:
             box(12, 103, 216, 46, 9, SURFACE);
             box(12, 155, 216, 46, 9, SURFACE);
-            label(24, 109, 192, 12, MUTED, LV_TEXT_ALIGN_LEFT, TR("C-ITS-Empfang", "C-ITS reception"));
-            label(24, 161, 192, 12, MUTED, LV_TEXT_ALIGN_LEFT, TR("Verbindungsdauer", "Connected for"));
+            label(24, 109, 192, 12, MUTED, LV_TEXT_ALIGN_LEFT, copy->reception);
+            label(24, 161, 192, 12, MUTED, LV_TEXT_ALIGN_LEFT, copy->duration);
             ui.line[0] = label(24, 125, 192, 20, screen == CITS_SCREEN_CONNECTED ? LIME : TEXT,
                                LV_TEXT_ALIGN_LEFT, "");
             ui.line[1] = label(24, 177, 192, 20, TEXT, LV_TEXT_ALIGN_LEFT, "");
             break;
         case CITS_SCREEN_INFO:
             box(12, 80, 216, 114, 9, SURFACE);
-            label(24, 91, 78, 14, MUTED, LV_TEXT_ALIGN_LEFT, "Firmware");
+            label(24, 91, 78, 14, MUTED, LV_TEXT_ALIGN_LEFT, copy->firmware);
             label(105, 91, 109, 14, TEXT, LV_TEXT_ALIGN_RIGHT, ui.version);
             box(24, 117, 192, 1, 0, DIVIDER);
-            label(24, 126, 60, 14, MUTED, LV_TEXT_ALIGN_LEFT, "Board");
+            label(24, 126, 60, 14, MUTED, LV_TEXT_ALIGN_LEFT, copy->board);
             label(88, 126, 126, 14, TEXT, LV_TEXT_ALIGN_RIGHT, ui.board.board_name);
             box(24, 151, 192, 1, 0, DIVIDER);
-            label(24, 161, 78, 14, MUTED, LV_TEXT_ALIGN_LEFT, TR("Empfang", "Reception"));
+            label(24, 161, 78, 14, MUTED, LV_TEXT_ALIGN_LEFT, copy->rx);
             ui.line[0] = label(104, 161, 110, 14, TEXT, LV_TEXT_ALIGN_RIGHT, "");
             break;
         case CITS_SCREEN_RECEIVING:
@@ -536,6 +524,8 @@ static void refresh(lv_timer_t *timer)
     const uint32_t now = now_ms();
     cits_language_t next = atomic_load(&requested_language);
     if (language != next) {
+        int index = cits_language_index(next);
+        copy = &translations[index < 0 ? 0 : index];
         language = next;
         ui.drawn = false;
         save_language();
@@ -578,9 +568,9 @@ static void refresh(lv_timer_t *timer)
         case CITS_SCREEN_NO_DATA: {
             if (state.packets_per_second) {
                 snprintf(value, sizeof(value), "%" PRIu32 " %s", state.packets_per_second,
-                         state.packets_per_second > 999999 ? "/s" : TR("Pakete/s", "pkts/s"));
+                         state.packets_per_second > 999999 ? "/s" : copy->rate);
                 set_line(0, value);
-            } else set_line(0, TR("Keine Funkdaten", "No radio data"));
+            } else set_line(0, copy->no_radio);
             const uint32_t elapsed = (now - state.connected_since_ms) / 1000u;
             snprintf(value, sizeof(value), "%02" PRIu32 ":%02" PRIu32 ":%02" PRIu32,
                      elapsed / 3600u, (elapsed / 60u) % 60u, elapsed % 60u);
@@ -589,7 +579,7 @@ static void refresh(lv_timer_t *timer)
         }
         case CITS_SCREEN_INFO:
             snprintf(value, sizeof(value), "%" PRIu32 " %s", state.packets_per_second,
-                     state.packets_per_second > 9999 ? "/s" : TR("Pakete/s", "pkts/s"));
+                     state.packets_per_second > 9999 ? "/s" : copy->rate);
             set_line(0, value);
             break;
         case CITS_SCREEN_RECEIVING:

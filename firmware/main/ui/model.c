@@ -69,10 +69,32 @@ cits_ui_action_t cits_ui_action(cits_ui_screen_t screen, bool touch)
     }
 }
 
+static const struct {
+    cits_language_t id;
+    char tag[3];
+} languages[] = {
+#include "languages.inc"
+};
+
+#define LANGUAGE_COUNT (sizeof(languages) / sizeof(languages[0]))
+
+int cits_language_index(cits_language_t id)
+{
+    for (unsigned i = 0; i < LANGUAGE_COUNT; ++i)
+        if (languages[i].id == id) return (int)i;
+    return -1;
+}
+
+cits_language_t cits_language_at(unsigned index)
+{
+    return index < LANGUAGE_COUNT ? languages[index].id : CITS_LANG_UNSET;
+}
+
 cits_language_t cits_language_decode(const uint8_t tag[2])
 {
-    if (tag[0] == 'e' && tag[1] == 'n') return CITS_LANG_EN;
-    if (tag[0] == 'd' && tag[1] == 'e') return CITS_LANG_DE;
+    for (unsigned i = 0; i < LANGUAGE_COUNT; ++i)
+        if (tag[0] == languages[i].tag[0] && tag[1] == languages[i].tag[1])
+            return languages[i].id;
     return CITS_LANG_UNSET;
 }
 

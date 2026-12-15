@@ -1,6 +1,7 @@
 """Compile the portable UI state reducer independently of ESP-IDF and LVGL."""
 
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -12,8 +13,8 @@ PROGRAM = r"""
 
 int main(void)
 {
-    assert(cits_language_decode((const uint8_t *)"en") == CITS_LANG_EN);
-    assert(cits_language_decode((const uint8_t *)"de") == CITS_LANG_DE);
+    assert(cits_language_decode((const uint8_t *)"en") == 1);
+    assert(cits_language_decode((const uint8_t *)"de") == 2);
     assert(cits_language_decode((const uint8_t *)"xx") == CITS_LANG_UNSET);
     assert(cits_ui_first_run(CITS_SCREEN_READY, true) == CITS_SCREEN_LANGUAGE);
     assert(cits_ui_first_run(CITS_SCREEN_READY, false) == CITS_SCREEN_READY);
@@ -78,9 +79,11 @@ class UiStateTests(unittest.TestCase):
             source = Path(work) / "test.c"
             binary = Path(work) / "ui-test"
             source.write_text(PROGRAM)
+            subprocess.run([sys.executable, str(FIRMWARE / "scripts/ui_catalog.py"),
+                            "--out", work], check=True)
             subprocess.run(
                 ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
-                 "-I", str(FIRMWARE / "main/ui"), str(source),
+                 "-I", work, "-I", str(FIRMWARE / "main/ui"), str(source),
                  str(FIRMWARE / "main/ui/model.c"), "-o", str(binary)],
                 check=True,
             )

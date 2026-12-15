@@ -34,6 +34,18 @@ if(CONFIG_CITS_BOARD_WAVESHARE_TOUCH_169)
     target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_touch_169.c)
 endif()
 if(CONFIG_CITS_UI)
+    idf_build_get_property(python PYTHON)
+    set(catalog_dir "${CMAKE_CURRENT_BINARY_DIR}/ui_catalog")
+    file(GLOB translations CONFIGURE_DEPENDS "ui/locales/*.json")
+    file(GLOB glyphs CONFIGURE_DEPENDS "ui/fonts/lp_*.c")
+    set(generator "${CMAKE_CURRENT_SOURCE_DIR}/../scripts/ui_catalog.py")
+    set(tables "${catalog_dir}/languages.inc" "${catalog_dir}/translations.inc")
+    add_custom_command(OUTPUT ${tables}
+        COMMAND "${python}" "${generator}" --out "${catalog_dir}"
+        DEPENDS "${generator}" ${translations} ${glyphs} "ui/fonts/advances.json"
+        VERBATIM)
+    target_sources(${COMPONENT_LIB} PRIVATE ${tables})
+    target_include_directories(${COMPONENT_LIB} PRIVATE "${catalog_dir}")
     target_sources(${COMPONENT_LIB} PRIVATE ui/model.c ui/ui.c
         ui/fonts/lp_12.c ui/fonts/lp_14.c ui/fonts/lp_16.c ui/fonts/lp_20.c ui/fonts/lp_24.c)
     target_add_binary_data(${COMPONENT_LIB} "ui/lanephase_mark.rgb565" BINARY)
