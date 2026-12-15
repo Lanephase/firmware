@@ -12,6 +12,17 @@ PROGRAM = r"""
 
 int main(void)
 {
+    assert(cits_language_decode((const uint8_t *)"en") == CITS_LANG_EN);
+    assert(cits_language_decode((const uint8_t *)"de") == CITS_LANG_DE);
+    assert(cits_language_decode((const uint8_t *)"xx") == CITS_LANG_UNSET);
+    assert(cits_ui_first_run(CITS_SCREEN_READY, true) == CITS_SCREEN_LANGUAGE);
+    assert(cits_ui_first_run(CITS_SCREEN_READY, false) == CITS_SCREEN_READY);
+    assert(cits_ui_first_run(CITS_SCREEN_WAITING, true) == CITS_SCREEN_LANGUAGE);
+    assert(cits_ui_first_run(CITS_SCREEN_USB_REQUIRED, true) == CITS_SCREEN_LANGUAGE);
+    assert(cits_ui_first_run(CITS_SCREEN_PAIRING, true) == CITS_SCREEN_PAIRING);
+    assert(cits_ui_first_run(CITS_SCREEN_ERROR, true) == CITS_SCREEN_ERROR);
+    assert(cits_ui_first_run(CITS_SCREEN_VERIFYING, true) == CITS_SCREEN_VERIFYING);
+    assert(cits_ui_action(CITS_SCREEN_LANGUAGE, true) == CITS_ACTION_NONE);
     cits_ui_state_t state = {0};
     assert(cits_ui_screen(&state, false, 0) == CITS_SCREEN_BOOT);
 

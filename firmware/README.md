@@ -219,6 +219,18 @@ enrollment, link status, C-ITS receive rate, device information and update
 status from firmware state. The pairing QR encodes `lanephase://`. The app
 needs a handler for that scheme to open its setup flow.
 
+Touch receivers ask for English or Deutsch before the first local enrollment
+window. The choice is stored as one byte in NVS (namespace `cits-ui`, key
+`language`, 1 English, 2 German). Missing or invalid values trigger setup.
+Headless receivers start as before. OTA and error screens take priority.
+
+Display builds expose optional encrypted write-with-response characteristic
+`4C500001-F97F-4EF3-B519-4E6F805C4F7D` on the existing BLE service. Only
+the secured owner connection can write the two ASCII bytes `en` or `de`.
+After identifying a display-capable receiver the app sends its effective
+localization on connection or recovery. The LVGL task applies the preference
+and saves changes. No CTG1 frame or OTA command is involved.
+
 Development builds open an enrollment window on an unowned startup. The
 Waveshare display shows the six-digit BLE passkey during that window. Touch
 can open another window on an unowned unit or close an active local window.

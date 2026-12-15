@@ -386,8 +386,8 @@ void app_main(void) {
     executor_task = xTaskGetCurrentTaskHandle();
     esp_log_level_set("*", ESP_LOG_NONE);
     ESP_ERROR_CHECK(esp_event_loop_create_default());
-    cits_ui_start();
     esp_err_t err = nvs_flash_init();
+    cits_ui_start();
     if (err != ESP_OK) {
         cits_ui_pairing_changed((cits_ui_pairing_t){ .link = CITS_LINK_ERROR });
         reject_pending_ota();

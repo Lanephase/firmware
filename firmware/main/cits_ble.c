@@ -79,6 +79,14 @@ static const ble_uuid128_t tx_uuid = BLE_UUID128_INIT(
     0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0,
     0x93, 0xf3, 0xa3, 0xb5, 0x03, 0x00, 0x40, 0x6e);
 
+#if CONFIG_CITS_UI
+// Optional encrypted display-language characteristic, separate from CTG1.
+static const ble_uuid128_t language_uuid = BLE_UUID128_INIT(
+    0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
+    0xf3, 0x4e, 0x7f, 0xf9, 0x01, 0x00, 0x50, 0x4c);
+static int language_write(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg);
+#endif
+
 static cits_ble_rx_callback_t rx_callback;
 static QueueHandle_t tx_free_queue;
 static QueueHandle_t tx_capture_queue;
@@ -329,6 +337,26 @@ static int delete_other_bonds(const ble_addr_t *retained_peer)
     return 0;
 }
 
+#if CONFIG_CITS_UI
+static int language_write(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
+{
+    (void)attr;
+    (void)arg;
+    if (ctx->op != BLE_GATT_ACCESS_OP_WRITE_CHR || conn != conn_handle || !link_secured)
+        return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    if (!cits_ui_has_display()) return BLE_ATT_ERR_UNLIKELY;
+    uint8_t tag[2];
+    uint16_t n = 0;
+    if (OS_MBUF_PKTLEN(ctx->om) != sizeof(tag) ||
+        ble_hs_mbuf_to_flat(ctx->om, tag, sizeof(tag), &n) || n != sizeof(tag))
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    cits_language_t language = cits_language_decode(tag);
+    if (!language) return BLE_ATT_ERR_UNLIKELY;
+    cits_ui_set_language(language);
+    return 0;
+}
+#endif
+
 static int gatt_access(uint16_t connection_handle, uint16_t attr_handle,
                        struct ble_gatt_access_ctxt *ctxt, void *arg)
 {
@@ -374,6 +402,13 @@ static const struct ble_gatt_svc_def services[] = {
                 .val_handle = &tx_value_handle,
                 .flags = BLE_GATT_CHR_F_NOTIFY,
             },
+#if CONFIG_CITS_UI
+            {
+                .uuid = &language_uuid.u,
+                .access_cb = language_write,
+                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
+            },
+#endif
             { 0 },
         },
     },
@@ -597,7 +632,8 @@ static void on_sync(void)
          * treated as an empty store. */
         if (owner_store_ready && !owner_valid && enrollment_mode == ENROLLMENT_CLOSED &&
             ble_store_util_bonded_peers(peers, &num_peers, CITS_BLE_MAX_BONDS) == 0 && num_peers == 0) {
-            arm_enrollment(ENROLLMENT_ON_STARTUP);
+            // Touch devices start their full window after language selection.
+            if (!cits_ui_needs_language()) arm_enrollment(ENROLLMENT_ON_STARTUP);
         }
 #endif
     }

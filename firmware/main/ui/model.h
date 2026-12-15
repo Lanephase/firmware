@@ -20,7 +20,7 @@ typedef enum {
     CITS_SCREEN_FAILED, CITS_SCREEN_USB_REQUIRED, CITS_SCREEN_USB_OPEN, CITS_SCREEN_ERROR, CITS_SCREEN_INFO,
     CITS_SCREEN_RECEIVING, CITS_SCREEN_VERIFYING, CITS_SCREEN_STAGED,
     CITS_SCREEN_BOOTING, CITS_SCREEN_REJECTED, CITS_SCREEN_INTERRUPTED,
-    CITS_SCREEN_ROLLBACK,
+    CITS_SCREEN_ROLLBACK, CITS_SCREEN_LANGUAGE,
 } cits_ui_screen_t;
 
 typedef enum {
@@ -48,3 +48,8 @@ cits_ui_screen_t cits_ui_screen(const cits_ui_state_t *state, bool details, uint
 cits_ui_action_t cits_ui_action(cits_ui_screen_t screen, bool touch);
 uint32_t cits_ui_seconds_left(uint32_t now_ms, uint32_t deadline_ms);
 uint8_t cits_ui_progress(uint32_t received, uint32_t total);
+
+// Stable NVS values. Zero means no language has been chosen yet.
+typedef enum { CITS_LANG_UNSET, CITS_LANG_EN, CITS_LANG_DE } cits_language_t;
+cits_language_t cits_language_decode(const uint8_t tag[2]);
+cits_ui_screen_t cits_ui_first_run(cits_ui_screen_t screen, bool needs_language);

@@ -34,7 +34,8 @@ if(CONFIG_CITS_BOARD_WAVESHARE_TOUCH_169)
     target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_touch_169.c)
 endif()
 if(CONFIG_CITS_UI)
-    target_sources(${COMPONENT_LIB} PRIVATE ui/model.c ui/ui.c)
+    target_sources(${COMPONENT_LIB} PRIVATE ui/model.c ui/ui.c
+        ui/fonts/lp_12.c ui/fonts/lp_14.c ui/fonts/lp_16.c ui/fonts/lp_20.c ui/fonts/lp_24.c)
     target_add_binary_data(${COMPONENT_LIB} "ui/lanephase_mark.rgb565" BINARY)
 endif()
 

@@ -58,6 +58,7 @@ cits_ui_action_t cits_ui_action(cits_ui_screen_t screen, bool touch)
         case CITS_SCREEN_PAIRING: return CITS_ACTION_CANCEL_PAIR;
         case CITS_SCREEN_INFO: return CITS_ACTION_BACK;
         case CITS_SCREEN_STAGED: return CITS_ACTION_RESTART;
+        case CITS_SCREEN_LANGUAGE:
         case CITS_SCREEN_BOOT:
         case CITS_SCREEN_SECURING:
         case CITS_SCREEN_USB_OPEN:
@@ -66,4 +67,18 @@ cits_ui_action_t cits_ui_action(cits_ui_screen_t screen, bool touch)
         case CITS_SCREEN_BOOTING: return CITS_ACTION_NONE;
         default: return CITS_ACTION_INFO;
     }
+}
+
+cits_language_t cits_language_decode(const uint8_t tag[2])
+{
+    if (tag[0] == 'e' && tag[1] == 'n') return CITS_LANG_EN;
+    if (tag[0] == 'd' && tag[1] == 'e') return CITS_LANG_DE;
+    return CITS_LANG_UNSET;
+}
+
+cits_ui_screen_t cits_ui_first_run(cits_ui_screen_t screen, bool needs_language)
+{
+    if (needs_language && (screen == CITS_SCREEN_READY || screen == CITS_SCREEN_WAITING ||
+                           screen == CITS_SCREEN_USB_REQUIRED)) return CITS_SCREEN_LANGUAGE;
+    return screen;
 }
