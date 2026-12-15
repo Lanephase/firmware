@@ -7,6 +7,7 @@
 #include "lp_ble.h"
 #include "tx_custom.h"
 #include "ui/ui.h"
+#include "settings.h"
 #include <string.h>
 #include <stdatomic.h>
 #include "driver/gpio.h"
@@ -290,7 +291,7 @@ bool lp_platform_ble_reply(const uint8_t *data, size_t len, uint32_t epoch)
 
 void lp_platform_update_expire(void) { lp_update_expire(); }
 
-void lp_platform_ui_packets(uint32_t pps) { lp_ui_packets(pps); }
+void lp_platform_ui_packets(uint32_t pps) { lp_settings_rate(pps); lp_ui_packets(pps); }
 
 static void sniffer(void *buf, wifi_promiscuous_pkt_type_t type) {
     const wifi_promiscuous_pkt_t *packet = buf;
@@ -387,6 +388,7 @@ void app_main(void) {
     esp_log_level_set("*", ESP_LOG_NONE);
     ESP_ERROR_CHECK(esp_event_loop_create_default());
     esp_err_t err = nvs_flash_init();
+    if (err == ESP_OK && !lp_settings_init()) err = ESP_FAIL;
     lp_ui_start();
     if (err != ESP_OK) {
         lp_ui_pairing_changed((lp_ui_pairing_t){ .link = LP_LINK_ERROR });

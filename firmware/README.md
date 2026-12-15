@@ -219,23 +219,24 @@ enrollment, link status, C-ITS receive rate, device information and update
 status from firmware state. The pairing QR encodes `lanephase://`. The app
 needs a handler for that scheme to open its setup flow.
 
-Touch receivers ask for a language before the first local enrollment
-window. The choice is stored as one byte in NVS (namespace `lp-ui`, key
-`language`, 1 English, 2 German, 3 French, 4 Spanish,
-5 Dutch, 6 European Portuguese, 7 Polish). Missing or invalid values trigger setup.
-Headless receivers start as before. OTA and error screens take priority.
+#### Receiver settings
 
-Display builds expose optional encrypted write-with-response characteristic
-`4C500001-F97F-4EF3-B519-4E6F805C4F7D` on the existing BLE service. Only
-the secured owner connection can write a supported two-letter language code.
-After identifying a display-capable receiver the app sends its effective
-localization on connection or recovery. The LVGL task applies the preference
-and saves changes. No CTG1 frame or OTA command is involved.
+The [versioned receiver contract](../protocol/receiver-settings.md) binds the
+Apple app to each board's runtime capabilities. Open the header menu on a
+touch receiver or choose **Receiver Settings** in the app. Both use the same
+revisioned settings record in NVS (namespace `lp-control`, key `prefs-v1`).
+The device confirms a changed preference only after the record commits.
+
+Touch receivers ask for a language before local enrollment. Automatic mode
+follows the connected app. Manual selection overrides it. The menu exposes
+overview, radio activity, Bluetooth, display, language, system and firmware.
+On a headless board use the app for status and supported system commands.
+A display or backlight failure removes the corresponding controls.
 
 #### Add a display language
 
-From the firmware directory, run `python3 scripts/ui_catalog.py --new fr --name Français`
-and translate the blank entries in `main/ui/locales/fr.json` using `en.json` as a reference.
+From the firmware directory, run `python3 scripts/ui_catalog.py --new it --name Italiano`
+and translate the blank entries in `main/ui/locales/it.json` using `en.json` as a reference.
 Use a lowercase ISO 639-1 filename and the native name. Never change or reuse
 a shipped numeric ID. Resolve any ID collision before merging parallel additions.
 Use explicit `\n` breaks in two-line fields. Run `python3 scripts/ui_catalog.py`
@@ -243,7 +244,7 @@ to check completeness, character coverage and estimated widths on the 240 × 280
 display. For missing characters follow the [font instructions](main/ui/fonts/README.md).
 Build normally. CMake generates read-only tables for the scrolling language picker and BLE
 lookup. The device needs no JSON parser. Verify the rendered views before shipping.
-Also add the matching localization in Xcode. The current layout supports
+Append the language code to the settings contract and add the matching Xcode localization and picker entry. The current layout supports
 left-to-right text and available Montserrat glyphs. Regional variants share one
 language code.
 

@@ -11,10 +11,34 @@ if(CONFIG_SECURE_BOOT AND NOT LP_PRODUCTION_BOARD)
 endif()
 
 idf_component_register(
-    SRCS "platform.c" "lp_ble.c" "update.c"
+    SRCS "platform.c" "lp_ble.c" "update.c" "settings.c"
     PRIV_REQUIRES efuse mbedtls app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_hw_support
     INCLUDE_DIRS "."
 )
+
+# The board catalog is shared with the Swift app. Unidentified builds expose no controls.
+file(READ "${CMAKE_CURRENT_LIST_DIR}/../images.json" lp_catalog)
+string(JSON lp_count LENGTH "${lp_catalog}" boards)
+math(EXPR lp_last "${lp_count} - 1")
+set(lp_code 0)
+set(lp_flags 0)
+foreach(i RANGE 0 ${lp_last})
+    string(JSON entry GET "${lp_catalog}" boards ${i})
+    string(JSON name GET "${entry}" id)
+    if(name STREQUAL lp_board)
+        string(JSON lp_code GET "${entry}" settings code)
+        string(JSON lp_flags GET "${entry}" settings flags)
+        string(JSON lp_version GET "${entry}" settings version)
+        if(NOT lp_version EQUAL 1)
+            message(FATAL_ERROR "Unsupported receiver settings contract")
+        endif()
+    endif()
+endforeach()
+if(lp_board AND NOT lp_code)
+    message(FATAL_ERROR "Missing receiver settings profile")
+endif()
+target_compile_definitions(${COMPONENT_LIB} PRIVATE
+    LP_SETTINGS_BOARD=${lp_code} LP_SETTINGS_FLAGS=${lp_flags})
 
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,-u,lp_lab_credentials")
 # Only developer builds contain the isolated laboratory authority client.

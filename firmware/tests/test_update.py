@@ -46,6 +46,9 @@ extern int32_t lp_update_command(bool, uint32_t, uint8_t, uint32_t,
                                    const uint8_t *, size_t);
 extern void lp_update_expire(void);
 extern bool lp_update_pending(void);
+extern bool lp_update_staged(void);
+extern bool lp_update_reserve_restart(bool);
+extern void lp_update_release_restart(void);
 extern uint8_t lp_platform_identity(uint8_t version[32]);
 static bool secure;
 static uint32_t epoch = 5;
@@ -92,6 +95,7 @@ static int command(bool usb, uint32_t session, uint8_t operation, uint32_t value
 static void stage(void) {
     assert(command(false, epoch, 1, 8192) == ESP_OK);
     assert(lp_update_pending());
+    assert(!lp_update_reserve_restart(false) && !lp_update_reserve_restart(true));
     assert(command(false, epoch, 2, 1) == ESP_ERR_INVALID_SIZE);
     assert(command(false, epoch, 3, 0) == ESP_ERR_INVALID_SIZE);
     for (unsigned offset=0; offset<8192; offset+=sizeof(data))
@@ -118,6 +122,9 @@ int main(void) {
     return 0;
 #endif
 #endif
+    assert(lp_update_reserve_restart(false));
+    assert(command(false, epoch, 1, 8192) == ESP_ERR_INVALID_STATE);
+    lp_update_release_restart();
     assert(lp_platform_identity(version) == expected_profile);
     assert(memcmp(version, installed.version, 32) == 0);
     assert(command(false, epoch, 1, 4096) == ESP_ERR_INVALID_SIZE);
@@ -154,6 +161,10 @@ int main(void) {
     candidate.secure_version = 2;
     stage();
     assert(command(false, epoch, 3, 0) == ESP_OK && selects == 1);
+    assert(lp_update_staged() && !lp_update_reserve_restart(false));
+    assert(lp_update_reserve_restart(true));
+    lp_update_release_restart();
+    assert(lp_update_staged());
     assert(command(false, epoch, 1, 8192) == ESP_ERR_INVALID_STATE);
     assert(lp_update_pending());
     assert(lp_platform_identity(version) == expected_profile);

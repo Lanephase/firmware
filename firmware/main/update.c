@@ -1,4 +1,6 @@
 #include <stdbool.h>
+#include <stdatomic.h>
+#include "settings.h"
 #include <stddef.h>
 #include <stdint.h>
 #include <string.h>
@@ -25,10 +27,32 @@ static struct {
     int64_t deadline;
 } update;
 
+// The BLE host and LVGL task must never reset a device during erase, write or verification.
+enum { IDLE, WRITING, STAGED, RESTARTING };
+static atomic_int maintenance = IDLE;
+static int before_restart;
+
+bool lp_update_reserve_restart(bool restart_only)
+{
+    int prior = IDLE;
+    if (!atomic_compare_exchange_strong(&maintenance, &prior, RESTARTING)) {
+        if (!restart_only || prior != STAGED ||
+            !atomic_compare_exchange_strong(&maintenance, &prior, RESTARTING)) return false;
+    }
+    before_restart = prior;
+    return true;
+}
+
+void lp_update_release_restart(void)
+{
+    atomic_store(&maintenance, before_restart);
+}
+
 static void cancel_update(void)
 {
     if (update.active) (void)esp_ota_abort(update.handle);
     update.active = false;
+    atomic_store(&maintenance, IDLE);
     lp_ui_update(LP_OTA_INTERRUPTED, 0, 0);
 }
 
@@ -101,10 +125,15 @@ uint8_t lp_lab_credentials(uint32_t epoch,uint8_t op,const uint8_t *data,size_t 
 }
 #endif
 
-/* Called only on the Embassy executor, like the update state machine. */
+// Shared with the settings channel. Never inspect the executor-owned fields here.
+bool lp_update_staged(void)
+{
+    return atomic_load(&maintenance) == STAGED;
+}
+
 bool lp_update_pending(void)
 {
-    return update.active || update.staged;
+    return atomic_load(&maintenance) != IDLE;
 }
 
 void lp_update_expire(void)
@@ -134,8 +163,13 @@ int32_t lp_update_command(bool usb, uint32_t epoch, uint8_t operation,
         const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
         if (value < 8192 || value % 4096 != 0 || target == NULL || value > target->size ||
             lp_platform_slot() != target->size) return ESP_ERR_INVALID_SIZE;
+        int prior = IDLE;
+        if (!atomic_compare_exchange_strong(&maintenance, &prior, WRITING)) return ESP_ERR_INVALID_STATE;
         esp_err_t err = esp_ota_begin(target, OTA_WITH_SEQUENTIAL_WRITES, &update.handle);
-        if (err != ESP_OK) return err;
+        if (err != ESP_OK) {
+            atomic_store(&maintenance, IDLE);
+            return err;
+        }
         update.active = true;
         update.usb = usb;
         update.epoch = epoch;
@@ -172,6 +206,7 @@ int32_t lp_update_command(bool usb, uint32_t epoch, uint8_t operation,
     lp_ui_update(LP_OTA_VERIFYING, 0, 0);
     esp_err_t err = esp_ota_end(update.handle);
     if (err != ESP_OK) {
+        atomic_store(&maintenance, IDLE);
         lp_ui_update(LP_OTA_REJECTED, 0, 0);
         return err;
     }
@@ -184,10 +219,12 @@ int32_t lp_update_command(bool usb, uint32_t epoch, uint8_t operation,
          candidate.secure_version < running.secure_version ||
          !is_update_for_board(&running, &candidate))) err = ESP_ERR_OTA_VALIDATE_FAILED;
     if (err != ESP_OK) {
+        atomic_store(&maintenance, IDLE);
         lp_ui_update(LP_OTA_REJECTED, 0, 0);
         return err;
     }
     if (!usb && !lp_ble_session_ready(epoch)) {
+        atomic_store(&maintenance, IDLE);
         lp_ui_update(LP_OTA_INTERRUPTED, 0, 0);
         return ESP_ERR_INVALID_STATE;
     }
@@ -196,6 +233,7 @@ int32_t lp_update_command(bool usb, uint32_t epoch, uint8_t operation,
 #if CONFIG_LP_UI
     if (update.staged) lp_ui_track_ota(update.target->subtype);
 #endif
+    atomic_store(&maintenance, update.staged ? STAGED : IDLE);
     lp_ui_update(update.staged ? LP_OTA_STAGED : LP_OTA_REJECTED, 0, 0);
     return err;
 }

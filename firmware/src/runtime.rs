@@ -15,6 +15,8 @@ use embassy_sync::{
 };
 use static_cell::StaticCell;
 
+mod message_family;
+
 type Mutex = CriticalSectionRawMutex;
 
 unsafe extern "C" {
@@ -215,6 +217,8 @@ static BLE_EPOCH: AtomicU32 = AtomicU32::new(0);
 static ENROLL_DONE: Signal<Mutex, i32> = Signal::new();
 static TX_DONE: Signal<Mutex, i32> = Signal::new();
 static STATS_TICK: Signal<Mutex, ()> = Signal::new();
+static MESSAGE_FAMILY_COUNTS: [AtomicU32; message_family::COUNT] =
+    [const { AtomicU32::new(0) }; message_family::COUNT];
 
 // Symbols intentionally retained for debugger inspection without contaminating
 // the Android binary byte stream with logs.
@@ -238,6 +242,20 @@ pub static LP_BLE_OUTPUT_DROPS: AtomicU32 = AtomicU32::new(0);
 pub static LP_USB_CAPTURE_DROPS: AtomicU32 = AtomicU32::new(0);
 #[no_mangle]
 pub static LP_BLE_CAPTURE_DROPS: AtomicU32 = AtomicU32::new(0);
+
+/// Copy the since-boot receive counts in CAM, DENM, MAPEM, SPATEM, IVIM,
+/// Other order. A null output pointer is ignored.
+#[no_mangle]
+pub unsafe extern "C" fn lp_settings_counts(counts: *mut u32) {
+    if counts.is_null() {
+        return;
+    }
+    for (index, counter) in MESSAGE_FAMILY_COUNTS.iter().enumerate() {
+        // SAFETY: the C caller provides storage for six u32 values. The null
+        // case is handled above, and each write is within that array.
+        unsafe { counts.add(index).write(counter.load(Ordering::Relaxed)) };
+    }
+}
 
 const EMIT_USB_DROPPED: u32 = 0x01;
 const EMIT_BLE_DROPPED: u32 = 0x02;
@@ -286,6 +304,7 @@ unsafe extern "C" fn lp_rs_capture(
     if config::BROADCAST_ONLY && !wire::is_broadcast(bytes) {
         return;
     }
+    let family = message_family::classify(bytes);
     LP_WIFI_RX_PACKETS.fetch_add(1, Ordering::Relaxed);
     let Some(mut packet) = RX_POOL.try_acquire() else {
         LP_RX_NO_BUFFER.fetch_add(1, Ordering::Relaxed);
@@ -304,6 +323,7 @@ unsafe extern "C" fn lp_rs_capture(
         LP_RX_NO_BUFFER.fetch_add(1, Ordering::Relaxed);
     } else {
         LP_CAPTURE_PACKETS.fetch_add(1, Ordering::Relaxed);
+        MESSAGE_FAMILY_COUNTS[family as usize].fetch_add(1, Ordering::Relaxed);
     }
 }
 

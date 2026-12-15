@@ -1,6 +1,7 @@
 #include "lp_ble.h"
 #include "sdkconfig.h"
 #include "ui/ui.h"
+#include "settings.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -79,13 +80,10 @@ static const ble_uuid128_t tx_uuid = BLE_UUID128_INIT(
     0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0,
     0x93, 0xf3, 0xa3, 0xb5, 0x03, 0x00, 0x40, 0x6e);
 
-#if CONFIG_LP_UI
-// Optional encrypted display-language characteristic, separate from CTG1.
-static const ble_uuid128_t language_uuid = BLE_UUID128_INIT(
+// Encrypted owner-only settings, separate from the CTG1 request stream.
+static const ble_uuid128_t settings_uuid = BLE_UUID128_INIT(
     0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
-    0xf3, 0x4e, 0x7f, 0xf9, 0x01, 0x00, 0x50, 0x4c);
-static int language_write(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg);
-#endif
+    0xf3, 0x4e, 0x7f, 0xf9, 0x02, 0x00, 0x50, 0x4c);
 
 static lp_ble_rx_callback_t rx_callback;
 static QueueHandle_t tx_free_queue;
@@ -337,25 +335,24 @@ static int delete_other_bonds(const ble_addr_t *retained_peer)
     return 0;
 }
 
-#if CONFIG_LP_UI
-static int language_write(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
+static int settings_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
 {
     (void)attr;
     (void)arg;
-    if (ctx->op != BLE_GATT_ACCESS_OP_WRITE_CHR || conn != conn_handle || !link_secured)
+    if (conn != conn_handle || !link_secured || !owner_valid || !notify_enabled)
         return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
-    if (!lp_ui_has_display()) return BLE_ATT_ERR_UNLIKELY;
-    uint8_t tag[2];
+    if (ctx->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        uint8_t bytes[LP_SETTINGS_SIZE];
+        if (!lp_settings_read(bytes)) return BLE_ATT_ERR_UNLIKELY;
+        return os_mbuf_append(ctx->om, bytes, sizeof(bytes)) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
+    }
+    uint8_t bytes[12];
     uint16_t n = 0;
-    if (OS_MBUF_PKTLEN(ctx->om) != sizeof(tag) ||
-        ble_hs_mbuf_to_flat(ctx->om, tag, sizeof(tag), &n) || n != sizeof(tag))
+    if (ctx->op != BLE_GATT_ACCESS_OP_WRITE_CHR || OS_MBUF_PKTLEN(ctx->om) > sizeof(bytes) ||
+        ble_hs_mbuf_to_flat(ctx->om, bytes, sizeof(bytes), &n))
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
-    lp_language_t language = lp_language_decode(tag);
-    if (!language) return BLE_ATT_ERR_UNLIKELY;
-    lp_ui_set_language(language);
-    return 0;
+    return lp_settings_write(bytes, n) ? 0 : BLE_ATT_ERR_UNLIKELY;
 }
-#endif
 
 static int gatt_access(uint16_t connection_handle, uint16_t attr_handle,
                        struct ble_gatt_access_ctxt *ctxt, void *arg)
@@ -402,13 +399,12 @@ static const struct ble_gatt_svc_def services[] = {
                 .val_handle = &tx_value_handle,
                 .flags = BLE_GATT_CHR_F_NOTIFY,
             },
-#if CONFIG_LP_UI
             {
-                .uuid = &language_uuid.u,
-                .access_cb = language_write,
-                .flags = BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
+                .uuid = &settings_uuid.u,
+                .access_cb = settings_access,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC |
+                         BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
             },
-#endif
             { 0 },
         },
     },
@@ -624,7 +620,13 @@ static void on_sync(void)
     if (ble_hs_id_infer_auto(0, &own_addr_type) != 0) return;
     if (!startup_enrollment_checked) {
         startup_enrollment_checked = true;
-        load_owner();
+        if (lp_settings_forgetting()) {
+            const ble_addr_t unowned = { .type = UINT8_MAX };
+            owner_store_ready = delete_other_bonds(NULL) == 0 &&
+                                save_owner(&unowned) == ESP_OK && lp_settings_forgot();
+        } else {
+            load_owner();
+        }
 #if CONFIG_LP_AUTO_PAIR_UNOWNED
         ble_addr_t peers[LP_BLE_MAX_BONDS];
         int num_peers = 0;

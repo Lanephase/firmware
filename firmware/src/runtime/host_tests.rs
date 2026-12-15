@@ -80,9 +80,45 @@ fn record(body: &[u8]) -> Vec<u8> {
     frame
 }
 
+fn its_frame(port: u16, message_id: u8, version: u8, basic_header: u8) -> Vec<u8> {
+    const MAC_HEADER: usize = 24;
+    const LLC_LEN: usize = 8;
+    const GN_BASIC_LEN: usize = 4;
+    const GN_COMMON_LEN: usize = 8;
+    const GN_EXTENSION_LEN: usize = 28;
+    const BTP_LEN: usize = 11;
+
+    let basic = MAC_HEADER + LLC_LEN;
+    let common = basic + GN_BASIC_LEN;
+    let btp = common + GN_COMMON_LEN + GN_EXTENSION_LEN;
+    let mut frame = vec![0; btp + BTP_LEN];
+    frame[0] = 0x08; // Data frame, no QoS.
+    frame[4..10].fill(0xff); // Broadcast destination for configured host tests.
+    frame[MAC_HEADER..MAC_HEADER + LLC_LEN]
+        .copy_from_slice(&[0xaa, 0xaa, 0x03, 0, 0, 0, 0x89, 0x47]);
+    frame[basic] = basic_header;
+    frame[common] = 0x10; // GeoNetworking protocol version 1.
+    frame[common + 1] = 0x50; // GeoBroadcast header, 28-byte extension.
+    frame[common + 4..common + 6].copy_from_slice(&(BTP_LEN as u16).to_be_bytes());
+    frame[btp..btp + 2].copy_from_slice(&port.to_be_bytes());
+    let its = btp + 4;
+    frame[its] = version;
+    frame[its + 1] = message_id;
+    frame
+}
+
 #[test]
 fn capture_backpressure_statistics_and_link_reset() {
     let _guard = SERIAL.lock().unwrap();
+    // Other capture tests share these process-wide firmware counters.
+    for counter in [
+        &LP_WIFI_RX_PACKETS,
+        &LP_CAPTURE_PACKETS,
+        &LP_RX_NO_BUFFER,
+        &LP_RX_TOO_LARGE,
+    ] {
+        counter.store(0, Ordering::Relaxed);
+    }
     let mut cx = Context::from_waker(Waker::noop());
     let mut capture = pin!(__captures_task());
     let mut statistics = pin!(__statistics_task());
@@ -156,4 +192,62 @@ fn capture_backpressure_statistics_and_link_reset() {
         replies + 1
     );
     assert!(!USB_INPUT.has_leases() && !BLE_INPUT.has_leases());
+}
+
+#[test]
+fn message_family_counts_cover_accepted_captures_only() {
+    let _guard = SERIAL.lock().unwrap();
+    for counter in &MESSAGE_FAMILY_COUNTS {
+        counter.store(0, Ordering::Relaxed);
+    }
+
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut capture = pin!(__captures_task());
+    let families = [
+        (2001, 2), // CAM
+        (2002, 1), // DENM
+        (2003, 5), // MAPEM
+        (2004, 4), // SPATEM
+        (2006, 6), // IVIM
+    ];
+    for (port, message_id) in families {
+        let frame = its_frame(port, message_id, 1, 0x11);
+        unsafe { lp_rs_capture(frame.as_ptr(), frame.len(), 1, -65, 0, 0) };
+        assert!(capture.as_mut().poll(&mut cx).is_pending());
+    }
+
+    let mut other = [
+        its_frame(2001, 2, 1, 0x12), // Signed packet.
+        its_frame(2999, 2, 1, 0x11), // Unknown BTP service.
+        its_frame(2001, 2, 3, 0x11), // Unsupported ITS protocol version.
+    ];
+    let mut incomplete = its_frame(2004, 4, 1, 0x11);
+    incomplete.pop();
+    other[0..2].iter_mut().for_each(|frame| {
+        unsafe { lp_rs_capture(frame.as_ptr(), frame.len(), 1, -65, 0, 0) };
+        assert!(capture.as_mut().poll(&mut cx).is_pending());
+    });
+    unsafe { lp_rs_capture(other[2].as_ptr(), other[2].len(), 1, -65, 0, 0) };
+    assert!(capture.as_mut().poll(&mut cx).is_pending());
+    unsafe { lp_rs_capture(incomplete.as_ptr(), incomplete.len(), 1, -65, 0, 0) };
+    assert!(capture.as_mut().poll(&mut cx).is_pending());
+
+    // Fill the bounded receive pool, then verify the next otherwise valid
+    // message is not counted because it was not accepted into the capture queue.
+    let unknown = its_frame(2999, 2, 1, 0x11);
+    for _ in 0..config::RX_POOL {
+        unsafe { lp_rs_capture(unknown.as_ptr(), unknown.len(), 1, -65, 0, 0) };
+    }
+    let cam = its_frame(2001, 2, 1, 0x11);
+    unsafe { lp_rs_capture(cam.as_ptr(), cam.len(), 1, -65, 0, 0) };
+
+    let mut counts = [u32::MAX; message_family::COUNT];
+    unsafe { lp_settings_counts(counts.as_mut_ptr()) };
+    assert_eq!(counts, [1, 1, 1, 1, 1, 4 + config::RX_POOL as u32]);
+    unsafe { lp_settings_counts(core::ptr::null_mut()) };
+
+    for _ in 0..=config::RX_POOL {
+        assert!(capture.as_mut().poll(&mut cx).is_pending());
+    }
+    assert!(!RX_POOL.has_leases());
 }

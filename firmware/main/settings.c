@@ -1,0 +1,221 @@
+#include "settings.h"
+#include "sdkconfig.h"
+#include "ui/ui.h"
+#include "esp_system.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "nvs.h"
+#include <stdatomic.h>
+#include <string.h>
+
+// Never serialize the native C struct. NVS and GATT use the same five preference bytes.
+static const char ns[] = "lp-control";
+static lp_settings_t state = { .revision = 1, .brightness = 100, .dim = 30, .automatic = true };
+static SemaphoreHandle_t lock;
+static esp_timer_handle_t reboot;
+static atomic_uint rate;
+static uint8_t reset;
+static bool ready, restarting;
+
+static void put32(uint8_t *p, uint32_t v)
+{
+    for (unsigned i = 0; i < 4; ++i) p[i] = (uint8_t)(v >> (8 * i));
+}
+
+static uint32_t get32(const uint8_t *p)
+{
+    return p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static uint8_t capabilities(void)
+{
+    uint8_t flags = LP_SETTINGS_FLAGS;
+    if (!lp_ui_has_display()) flags &= ~(LP_DISPLAY | LP_TOUCH);
+    if (!lp_ui_has_touch()) flags &= ~LP_TOUCH;
+    if (!(flags & LP_DISPLAY) || !lp_ui_has_backlight()) flags &= ~LP_BRIGHTNESS;
+    if (!(flags & LP_BRIGHTNESS) || !(flags & LP_TOUCH)) flags &= ~LP_IDLE_TIMERS;
+    if (lp_update_pending()) flags &= lp_update_staged() ? LP_RESTART : 0;
+    return flags;
+}
+
+static void encode(uint8_t *out, lp_settings_t v)
+{
+    out[0] = v.brightness;
+    out[1] = v.dim;
+    out[2] = v.sleep;
+    out[3] = v.language;
+    out[4] = v.automatic;
+}
+
+static bool valid(lp_settings_t v)
+{
+#if CONFIG_LP_UI
+    return v.brightness >= 10 && v.brightness <= 100 && v.brightness % 10 == 0 &&
+           (!v.dim || v.dim == 15 || v.dim == 30 || v.dim == 60 || v.dim == 120) &&
+           (!v.sleep || v.sleep == 30 || v.sleep == 60 || v.sleep == 120 || v.sleep == 240) &&
+           lp_language_index(v.language) >= 0;
+#else
+    (void)v;
+    return false;
+#endif
+}
+
+static lp_settings_t decode(const uint8_t *bytes, uint32_t revision)
+{
+    return (lp_settings_t){ .revision = revision, .brightness = bytes[0], .dim = bytes[1],
+        .sleep = bytes[2], .language = bytes[3], .automatic = bytes[4] != 0 };
+}
+
+static void restart(void *arg)
+{
+    (void)arg;
+    esp_restart();
+}
+
+static bool erase_namespace(const char *name)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(name, NVS_READONLY, &h);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return true;
+    if (err != ESP_OK) return false;
+    nvs_close(h);
+    if (nvs_open(name, NVS_READWRITE, &h) != ESP_OK) return false;
+    bool ok = nvs_erase_all(h) == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    return ok;
+}
+
+// Finish a reset before advertising. The marker survives power loss until the
+// BLE host has removed the stored bonds. Never erase OTA, calibration or eFuses.
+bool lp_settings_init(void)
+{
+    lock = xSemaphoreCreateMutex();
+    esp_timer_create_args_t timer = { .callback = restart, .name = "lp-restart" };
+    if (!lock || esp_timer_create(&timer, &reboot) != ESP_OK) return false;
+    nvs_handle_t h;
+    if (nvs_open(ns, NVS_READWRITE, &h) != ESP_OK) return false;
+    esp_err_t err = nvs_get_u8(h, "reset", &reset);
+    bool ok = err == ESP_ERR_NVS_NOT_FOUND || (err == ESP_OK && (reset == 2 || reset == 3));
+    if (ok && reset == 3) {
+        err = nvs_erase_key(h, "prefs-v1");
+        ok = (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(h) == ESP_OK &&
+             erase_namespace("lp_test") && erase_namespace("lp-ui");
+    }
+    uint8_t bytes[9];
+    size_t size = sizeof(bytes);
+    if (ok) {
+        err = nvs_get_blob(h, "prefs-v1", bytes, &size);
+        if (err == ESP_OK && size == sizeof(bytes) && bytes[4] <= 1) {
+            lp_settings_t v = decode(bytes, get32(bytes + 5));
+            if (valid(v) && v.revision) state = v;
+        } else if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_OK) ok = false;
+    }
+    nvs_close(h);
+    ready = ok;
+    return ok;
+}
+
+bool lp_settings_forgetting(void) { return reset != 0; }
+
+bool lp_settings_forgot(void)
+{
+    nvs_handle_t h;
+    if (nvs_open(ns, NVS_READWRITE, &h) != ESP_OK) return false;
+    bool ok = nvs_erase_key(h, "reset") == ESP_OK && nvs_commit(h) == ESP_OK;
+    nvs_close(h);
+    if (ok) reset = 0;
+    return ok;
+}
+
+lp_settings_t lp_settings_get(void)
+{
+    if (!ready) return state;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    lp_settings_t result = state;
+    xSemaphoreGive(lock);
+    return result;
+}
+
+bool lp_settings_set(lp_settings_t v)
+{
+    if (!ready || !(capabilities() & LP_DISPLAY) || !valid(v)) return false;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    uint8_t flags = capabilities();
+    bool ok = !restarting && (flags & LP_DISPLAY) && v.revision == state.revision &&
+              ((flags & LP_BRIGHTNESS) || v.brightness == state.brightness) &&
+              ((flags & LP_IDLE_TIMERS) || (v.dim == state.dim && v.sleep == state.sleep));
+    uint8_t bytes[9], previous[5];
+    encode(bytes, v);
+    encode(previous, state);
+    if (ok && memcmp(bytes, previous, 5) != 0) {
+        v.revision = v.revision == UINT32_MAX ? 1 : v.revision + 1;
+        put32(bytes + 5, v.revision);
+        nvs_handle_t h;
+        ok = nvs_open(ns, NVS_READWRITE, &h) == ESP_OK;
+        if (ok) {
+            ok = nvs_set_blob(h, "prefs-v1", bytes, sizeof(bytes)) == ESP_OK && nvs_commit(h) == ESP_OK;
+            nvs_close(h);
+        }
+        if (ok) state = v;
+    }
+    xSemaphoreGive(lock);
+    return ok;
+}
+
+static bool command_at(uint8_t command, uint32_t revision)
+{
+    if (!ready || command < 1 || command > 3 || !(capabilities() & (2u << command))) return false;
+    xSemaphoreTake(lock, portMAX_DELAY);
+    bool ok = !restarting && revision == state.revision && lp_update_reserve_restart(command == 1);
+    if (ok) {
+        if (command != 1) {
+            nvs_handle_t h;
+            ok = nvs_open(ns, NVS_READWRITE, &h) == ESP_OK;
+            if (ok) {
+                ok = nvs_set_u8(h, "reset", command) == ESP_OK && nvs_commit(h) == ESP_OK;
+                nvs_close(h);
+            }
+        }
+        if (ok) {
+            restarting = true;
+            // Allow time for the ATT write response before disconnecting.
+            if (esp_timer_start_once(reboot, 500000) != ESP_OK) esp_restart();
+        } else lp_update_release_restart();
+    }
+    xSemaphoreGive(lock);
+    return ok;
+}
+
+bool lp_settings_command(uint8_t command)
+{
+    return command_at(command, lp_settings_get().revision);
+}
+
+void lp_settings_rate(uint32_t pps) { atomic_store(&rate, pps); }
+
+bool lp_settings_read(uint8_t out[LP_SETTINGS_SIZE])
+{
+    if (!ready || !LP_SETTINGS_BOARD) return false;
+    lp_settings_t v = lp_settings_get();
+    out[0] = LP_SETTINGS_VERSION;
+    out[1] = LP_SETTINGS_BOARD;
+    out[2] = capabilities();
+    put32(out + 3, v.revision);
+    encode(out + 7, v);
+    put32(out + 12, atomic_load(&rate));
+    uint32_t counts[6];
+    lp_settings_counts(counts);
+    for (unsigned i = 0; i < 6; ++i) put32(out + 16 + 4 * i, counts[i]);
+    return true;
+}
+
+bool lp_settings_write(const uint8_t *bytes, size_t length)
+{
+    if (!ready || !LP_SETTINGS_BOARD || length < 7 || bytes[0] != LP_SETTINGS_VERSION ||
+        bytes[1] != LP_SETTINGS_BOARD) return false;
+    uint32_t revision = get32(bytes + 3);
+    if (bytes[2] == 0)
+        return length == 12 && bytes[11] <= 1 && lp_settings_set(decode(bytes + 7, revision));
+    return length == 7 && command_at(bytes[2], revision);
+}

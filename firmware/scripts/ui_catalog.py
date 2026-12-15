@@ -29,10 +29,39 @@ SCREENS = {
 ACTIONS = "info back pair cancel_pair restart".split()
 LABELS = ("prompt firmware board pair keep_on boot select_device passcode "
           "reception duration rx rate no_radio").split()
+MENU_FIELDS = {
+    "menu.title": "menu_title",
+    "menu.brightness": "menu_brightness",
+    "menu.confirm": "menu_confirm", "menu.cancel": "menu_cancel",
+    "menu.sync": "menu_sync", "menu.on": "menu_on", "menu.off": "menu_off",
+    "menu.never": "menu_never", "menu.seconds": "menu_seconds",
+    "menu.dim": "menu_dim", "menu.sleep": "menu_sleep",
+    "menu.status": "menu_status", "menu.connected": "menu_connected",
+    "menu.disconnected": "menu_disconnected", "menu.ready": "menu_ready",
+    "menu.waiting": "menu_waiting", "menu.pairing": "menu_pairing",
+    "menu.error": "menu_error", "menu.forget": "menu_forget",
+    "menu.restart": "menu_restart", "menu.factory_reset": "menu_factory_reset",
+    "menu.confirm_forget": "menu_confirm_forget",
+    "menu.confirm_restart": "menu_confirm_restart",
+    "menu.confirm_factory_reset": "menu_confirm_factory_reset",
+    "menu.update_ready": "menu_update_ready",
+    "menu.update_receiving": "menu_update_receiving",
+    "menu.update_verifying": "menu_update_verifying",
+    "menu.update_staged": "menu_update_staged",
+    "menu.update_rejected": "menu_update_rejected",
+    "menu.update_interrupted": "menu_update_interrupted",
+    "menu.update_rollback": "menu_update_rollback",
+}
+MENU_ITEMS = "overview radio bluetooth display language system firmware".split()
+MENU_FAMILIES = "cam denm mapem spatem ivim other".split()
+MENU_FIELDS.update({f"menu.{key}": f"menu_items[{index}]"
+                    for index, key in enumerate(MENU_ITEMS)})
+MENU_FIELDS.update({f"radio.{key}": f"menu_families[{index}]"
+                    for index, key in enumerate(MENU_FAMILIES)})
 KEYS = LABELS + ["action." + k for k in ACTIONS] + [
     screen.lower() + "." + field
     for screen, (_, fields) in SCREENS.items() for field in fields.split()
-]
+] + list(MENU_FIELDS)
 
 
 def unique(pairs):
@@ -65,7 +94,27 @@ def check_width(tag, key, text, widths):
         "reception": (12, 192), "duration": (12, 192), "no_radio": (20, 192),
         "heading": (24, 216), "title": (16, 192), "body": (14, 192), "caption": (16, 216),
     }
-    sizes = [limits.get(key.split(".")[-1], (20, 216))]
+    menu_limits = {
+        "menu.title": (14, 153), "menu.brightness": (14, 130),
+        "menu.confirm": (14, 196), "menu.cancel": (14, 196), "menu.sync": (14, 196),
+        "menu.on": (14, 196), "menu.off": (14, 196), "menu.never": (16, 128),
+        "menu.seconds": (12, 48), "menu.dim": (14, 130), "menu.sleep": (14, 130),
+        "menu.status": (12, 192), "menu.connected": (16, 192),
+        "menu.disconnected": (16, 192), "menu.ready": (16, 192), "menu.waiting": (16, 192),
+        "menu.pairing": (16, 192), "menu.error": (14, 192), "menu.forget": (14, 196),
+        "menu.restart": (14, 196), "menu.factory_reset": (14, 196),
+        "menu.confirm_forget": (16, 192), "menu.confirm_restart": (16, 192),
+        "menu.confirm_factory_reset": (16, 192), "menu.update_ready": (14, 192),
+        "menu.update_receiving": (14, 192), "menu.update_verifying": (14, 192),
+        "menu.update_staged": (14, 192), "menu.update_rejected": (14, 192),
+        "menu.update_interrupted": (14, 192), "menu.update_rollback": (14, 192),
+        "menu.overview": (14, 196), "menu.radio": (14, 196), "menu.bluetooth": (14, 196),
+        "menu.display": (14, 196), "menu.language": (14, 196), "menu.system": (14, 196),
+        "menu.firmware": (14, 196), "radio.cam": (14, 120), "radio.denm": (14, 120),
+        "radio.mapem": (14, 120), "radio.spatem": (14, 120), "radio.ivim": (14, 120),
+        "radio.other": (14, 120),
+    }
+    sizes = [menu_limits.get(key, limits.get(key.split(".")[-1], (20, 216)))]
     if key == "rate":
         sizes = [(14, 110), (20, 192)]
     for size, limit in sizes:
@@ -97,10 +146,11 @@ def read_catalog(directory):
         if set(strings) != set(KEYS):
             raise ValueError(f"{tag}: check translation keys {set(KEYS) ^ set(strings or {})}")
         for key, value in dict(strings, name=data["name"]).items():
-            multiline = key.endswith(".body") or key == "select_device" or (
+            multiline = key.endswith(".body") or key == "select_device" or key.startswith("menu.confirm_") or (
                 key.endswith(".heading") and key.split(".")[0] not in
                 ("connected", "pairing", "info", "receiving"))
-            if (not isinstance(value, str) or value.count("\n") > int(multiline)
+            max_breaks = 2 if key == "menu.confirm_factory_reset" else int(multiline)
+            if (not isinstance(value, str) or value.count("\n") > max_breaks
                     or any(not line or line != line.strip() for line in value.split("\n"))):
                 raise ValueError(f"{tag}.{key}: empty text, extra whitespace or invalid line break")
             if set(value) - allowed:
@@ -108,6 +158,8 @@ def read_catalog(directory):
             check_width(tag, key, value, widths)
             if key == "rate" and len(value.encode()) > 24:
                 raise ValueError(f"{tag}.rate: exceeds display buffer")
+        for state in ("on", "off"):
+            check_width(tag, "menu.sync", strings["menu.sync"] + ": " + strings[f"menu.{state}"], widths)
         ids[number] = (tag, data)
     if any(n not in ids or ids[n][0] != tag for n, tag in [(1, "en"), (2, "de")]):
         raise ValueError("Keep the existing NVS identifiers en=1 and de=2")
@@ -122,6 +174,8 @@ def render(data):
     strings = data["strings"]
     lines = ["    {"]
     lines.extend(f"        .{k} = {quote(strings[k])}," for k in LABELS)
+    for key, field in MENU_FIELDS.items():
+        lines.append(f"        .{field} = {quote(strings[key])},")
     for action in ACTIONS:
         lines.append(f'        .actions[LP_ACTION_{action.upper()}] = {quote(strings["action." + action])},')
     for screen, (color, fields) in SCREENS.items():
