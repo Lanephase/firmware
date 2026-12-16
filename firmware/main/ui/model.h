@@ -58,3 +58,12 @@ int lp_language_index(lp_language_t id);
 lp_language_t lp_language_at(unsigned index);
 lp_language_t lp_language_decode(const uint8_t tag[2]);
 lp_ui_screen_t lp_ui_first_run(lp_ui_screen_t screen, bool needs_language);
+
+typedef enum { LP_PRESS_NONE, LP_PRESS_SHORT, LP_PRESS_LONG } lp_ui_press_t;
+typedef struct {
+    bool armed, down;
+    uint32_t since, released;
+    bool releasing;
+} lp_ui_key_t;
+bool lp_ui_key_menu(lp_ui_action_t action, lp_ui_press_t press);
+lp_ui_press_t lp_ui_key_poll(lp_ui_key_t *key, bool down, uint32_t now);

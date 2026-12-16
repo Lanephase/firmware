@@ -13,6 +13,32 @@ PROGRAM = r"""
 
 int main(void)
 {
+    // A held BOOT strap or a press carried into a new screen cannot confirm pairing.
+    lp_ui_key_t key = {0};
+    assert(lp_ui_key_poll(&key, true, 0) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, false, 1500) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, false, 1540) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, true, 1600) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, false, 1700) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, false, 1740) == LP_PRESS_SHORT);
+    assert(lp_ui_key_poll(&key, false, 1800) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, true, UINT32_MAX-900) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, false, 100) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, false, 140) == LP_PRESS_LONG);
+    assert(lp_ui_key_poll(&key, true, 200) == LP_PRESS_NONE);
+    key = (lp_ui_key_t){0};
+    assert(lp_ui_key_poll(&key, true, 400) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, false, 2400) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, false, 2440) == LP_PRESS_NONE);
+    assert(lp_ui_key_menu(LP_ACTION_INFO, LP_PRESS_SHORT));
+    assert(lp_ui_key_menu(LP_ACTION_PAIR, LP_PRESS_LONG));
+    assert(!lp_ui_key_menu(LP_ACTION_PAIR, LP_PRESS_SHORT));
+    assert(!lp_ui_key_menu(LP_ACTION_RESTART, LP_PRESS_LONG));
+    assert(!lp_ui_key_menu(LP_ACTION_CANCEL_PAIR, LP_PRESS_LONG));
+    assert(!lp_ui_key_menu(LP_ACTION_INFO, LP_PRESS_NONE));
+    assert(lp_ui_key_poll(&key, true, 2500) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, false, 7600) == LP_PRESS_NONE);
+    assert(lp_ui_key_poll(&key, false, 7650) == LP_PRESS_NONE);
     // Existing devices persist these IDs across upgrades.
     const char *tags[] = {"en", "de", "fr", "es", "nl", "pt", "pl"};
     for (unsigned i = 0; i < sizeof(tags) / sizeof(tags[0]); ++i) {

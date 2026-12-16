@@ -57,6 +57,7 @@ Each profile reserves 128 KiB for shared NVS and provides two equal OTA slots.
 
 | Board | Build profile | Flash | Per OTA slot |
 | --- | --- | ---: | ---: |
+| [Waveshare LCD 1.47](https://docs.waveshare.com/ESP32-C5-LCD-1.47) | `waveshare-c5-lcd-147` | 4 MiB | 1,920 KiB |
 | Waveshare Touch LCD 1.69 | `waveshare-c5-touch-lcd-169` | 16 MiB | 8,064 KiB |
 | Seeed Studio XIAO ESP32-C5 | `xiao-esp32c5` | 8 MiB | 3,968 KiB |
 | OpenTrafficMap receiver node | `otm-i5r-r1` | 8 MiB | 3,968 KiB |

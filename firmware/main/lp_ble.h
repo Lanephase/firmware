@@ -46,5 +46,5 @@ void lp_ble_get_stats(lp_ble_stats_t *out);
  * pairing succeeds or fails. */
 void lp_ble_begin_enrollment(void);
 void lp_ble_compare(uint32_t token, bool accept);
-void lp_ble_touch_enrollment(bool open);
+void lp_ble_local_enrollment(bool open);
 bool lp_ble_short_id(char out[8]);

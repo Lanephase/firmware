@@ -118,8 +118,31 @@ def check_width(tag, key, text, widths):
         "radio.other": (14, 120),
     }
     sizes = [menu_limits.get(key, limits.get(key.split(".")[-1], (20, 216)))]
+    # Fixed-width fields on the 172 x 320 LCD. Other labels can shrink or wrap.
+    compact = {
+        "name": (20, 148), "prompt": (20, 148), "yes": (12, 87), "no": (12, 110),
+        "action.back": (12, 110), "pair": (12, 110),
+        "action.cancel_pair": (12, 110), "menu.title": (12, 110),
+        "no_radio": (16, 152), "reception": (12, 152), "duration": (12, 152),
+    }
+    if key == "action.restart":
+        # The restart hint has two rows beside the long-press key.
+        lines = 1
+        used = 0
+        for word in text.split():
+            width = sum(widths[12][c] for c in word)
+            if used and used + widths[12][" "] + width > 87:
+                lines += 1
+                used = 0
+            used += width + (widths[12][" "] if used else 0)
+            if lines > 2 or used > 87:
+                raise ValueError(f"{tag}.{key}: exceeds two 87px lines")
+    if key in compact:
+        sizes.append(compact[key])
+    if key.startswith("radio."):
+        sizes.append((12, 66))
     if key == "rate":
-        sizes = [(14, 110), (20, 192)]
+        sizes = [(14, 110), (20, 192), (16, 152)]
     for size, limit in sizes:
         if key == "rate":
             prefix = max("0123456789", key=widths[size].get) * (4 if size == 14 else 6) + " "

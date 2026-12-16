@@ -197,6 +197,7 @@ overriding `LP_BUILD_DIR`. The board catalog selects the matching OTA layout.
 |---|---|---|---|
 | `xiao-esp32c5` | Seeed XIAO ESP32-C5 | none | tested |
 | `waveshare-c5-zero` | Waveshare ESP32-C5-Zero | 4 MB flash, external antenna on GPIO26, no LED | tested by the PR #37 author |
+| `waveshare-c5-lcd-147` | Waveshare ESP32-C5-LCD-1.47 | 4 MiB flash, 172 × 320 ST7789, BOOT key, no touch | development, excluded from distribution |
 | `waveshare-c5-touch-lcd-169` | Waveshare ESP32-C5-Touch-LCD-1.69 | 16 MiB flash, 240 × 280 ST7789V2 display with CST816 touch and Lanephase UI | reference board for touch UI and BLE pairing |
 | `joyit-sbc-esp32c5` | joy-it SBC-ESP32-C5 | 4 MB flash, no LED (WS2812) | untested |
 | `otm-i5r-r1` | OpenTrafficMap receiver node | no LED (WS2812-type chain) | untested |
@@ -211,6 +212,24 @@ To add a board, create its sdkconfig fragment, add the same ID to
 generated firmware and flash arguments against the board's hardware. The
 [Waveshare ESP32-C5-Touch-LCD-1.69 documentation](https://docs.waveshare.com/ESP32-C5-Touch-LCD-1.69)
 provides the hardware specifications and pinout for the display driver.
+
+### Waveshare LCD 1.47
+
+![Lanephase LCD 1.47 concept rendering](artwork/waveshare-c5-lcd-147.png)
+
+The [product photograph](https://www.waveshare.com/esp32-c5-lcd-1.47.htm) served as the reference for this generated illustration. See the [board reference](https://github.com/waveshareteam/esp32-c5-lcd-1.47/blob/main/HARDWARE_REFERENCE.md) and [schematic](https://github.com/waveshareteam/esp32-c5-lcd-1.47/tree/main/hardware/schematics). The shared ST7789 driver uses an X offset of 34 pixels and keeps microSD deselected. The 1.47 profile uses internal RAM and eight draw rows. It must not be flashed with the 1.69 image.
+
+On a fresh Community receiver, release BOOT before powering on. Tap BOOT to cycle through languages, then hold for one second and release to save. Scan the QR code. Compare the six digits on both displays. A short press rejects the comparison. Hold BOOT for one second and release to approve only matching numbers. An expired window can be reopened with a tap. A staged update needs a one-second hold to restart. RESET is wired to hardware reset and cannot navigate the UI.
+
+| Screen | Tap BOOT | Hold BOOT for 1 s, then release |
+| --- | --- | --- |
+| Ready or pairing expired | Start local pairing if available | Open menu |
+| Connected or waiting | Open menu | Open menu |
+| Menu | Move to next item | Select device info, radio counters, brightness, language or Back |
+| Device info or radio counters | Back | Back |
+| Brightness or language | Preview next value | Save selection |
+
+The menu closes after 30 seconds of inactivity. Leaving a preview without saving restores the stored value. A comparison request or active update interrupts the menu. A press that began before the new screen appeared cannot confirm it. Language and brightness are also configurable from the app. Sleep timers are unavailable on this model.
 
 ### Receiver display and touch
 
@@ -435,6 +454,8 @@ every two-chunk split of a maximum TX request, malformed inputs, enrollment
 routing and concurrent pool reuse.
 
 ## 1 Hz diagnostic statistics
+
+Family counters also recognize the bounded inline signed-data envelope used by the app's reference MAPEM and SPATEM captures. They do not authenticate the sender or validate signatures. Detached and encrypted payloads remain unclassified. Save one receiver's USB output or concatenated BLE capture notifications as a binary `.ctg1` file for offline replay in Lanephase. Device timestamps are relative.
 
 The firmware emits CTG1 type 6 once per second as a control/diagnostic record. It reports eligible Wi-Fi RX and accepted-capture rates, USB/BLE capture-output rates, transport byte/notification rates, queue occupancy, cumulative drop/error counters, and current BLE MTU/connection/PHY parameters. The periodic ESP timer only wakes an Embassy task; framing and transport submission remain outside the timer callback. See `../docs/DEBUG_DIAGNOSTICS.md` for the wire layout and counter interpretation.
 

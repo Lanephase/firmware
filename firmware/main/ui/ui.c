@@ -37,6 +37,8 @@ static lp_language_t language;
 static uint32_t observed_settings_revision;
 static lp_language_t observed_settings_language;
 
+enum key_item { KEY_INFO, KEY_RADIO, KEY_LEVEL, KEY_LANGUAGE, KEY_EXIT, KEY_COUNT };
+
 enum menu_page {
     MENU_INDEX, MENU_OVERVIEW, MENU_RADIO, MENU_BLUETOOTH, MENU_DISPLAY,
     MENU_LANGUAGE, MENU_SYSTEM, MENU_FIRMWARE, MENU_CONFIRM,
@@ -47,7 +49,7 @@ enum menu_command { MENU_COMMAND_NONE, MENU_COMMAND_RESTART = 1,
 
 bool lp_ui_needs_language(void)
 {
-    return lp_ui_has_touch() && atomic_load(&configured_language) == LP_LANG_UNSET;
+    return lp_ui_has_input() && atomic_load(&configured_language) == LP_LANG_UNSET;
 }
 
 static void load_language(void)
@@ -61,6 +63,8 @@ static void load_language(void)
 /* All LVGL objects and navigation are owned by the LVGL task. */
 static struct {
     lp_ui_display_t board;
+    bool compact;
+    lv_obj_t *roller, *language_prompt;
     lv_obj_t *screen, *line[3], *progress;
     lv_obj_t *menu_line[8];
     lv_draw_buf_t *qr_buffer;
@@ -68,6 +72,8 @@ static struct {
     lv_image_dsc_t logo;
     bool details, drawn, dimmed, sleeping, suppress_touch;
     bool menu_open;
+    unsigned key_item;
+    uint8_t key_level;
     enum menu_page menu_page, confirm_return_page;
     enum menu_command menu_command;
     unsigned menu_language_index;
@@ -122,6 +128,11 @@ static lp_ui_state_t snapshot(void)
 
 bool lp_ui_has_display(void) { return atomic_load(&display_ready); }
 bool lp_ui_has_touch(void) { return atomic_load(&touch_ready); }
+bool lp_ui_has_input(void)
+{
+    return lp_ui_has_touch() || (lp_ui_has_display() && ui.board.key_down != NULL);
+}
+
 bool lp_ui_has_backlight(void)
 {
     return lp_ui_has_display() && ui.board.set_brightness != NULL;
@@ -361,22 +372,26 @@ static void menu_header(void)
           ui.menu_page == MENU_INDEX ? "X" : "<");
 }
 
-static void click(lv_event_t *event)
+static void perform_action(lp_ui_action_t action)
 {
-    lp_ui_action_t action = (lp_ui_action_t)(uintptr_t)lv_event_get_user_data(event);
     lp_ui_state_t state = snapshot();
-    if (action != lp_ui_action(lp_ui_screen(&state, ui.details, now_ms()), ui.board.touch)) return;
+    if (action != lp_ui_action(lp_ui_screen(&state, ui.details, now_ms()), lp_ui_has_input())) return;
     switch (action) {
         case LP_ACTION_INFO:
             ui.details = true;
             if (state.ota >= LP_OTA_REJECTED) lp_ui_update(LP_OTA_IDLE, 0, 0);
             break;
         case LP_ACTION_BACK: ui.details = false; break;
-        case LP_ACTION_PAIR: lp_ble_touch_enrollment(true); break;
-        case LP_ACTION_CANCEL_PAIR: lp_ble_touch_enrollment(false); break;
+        case LP_ACTION_PAIR: lp_ble_local_enrollment(true); break;
+        case LP_ACTION_CANCEL_PAIR: lp_ble_local_enrollment(false); break;
         case LP_ACTION_RESTART: if (state.ota == LP_OTA_STAGED) esp_restart(); break;
         case LP_ACTION_NONE: break;
     }
+}
+
+static void click(lv_event_t *event)
+{
+    perform_action((lp_ui_action_t)(uintptr_t)lv_event_get_user_data(event));
 }
 
 static void button(lp_ui_screen_t screen, bool touch)
@@ -430,6 +445,10 @@ static bool qr_code(uint32_t passkey, bool numeric)
             }
         }
     }
+    if (ui.compact) {
+        lv_obj_set_pos(qr, ui.x_offset + (172 - (int)side) / 2, ui.y_offset + 81);
+        return true;
+    }
     lv_obj_set_pos(qr, ui.x_offset + (numeric ? unit(120) - (int)side / 2 : unit(12) - QR_MARGIN * module), ui.y_offset + unit(numeric ? 54 : 60));
     return true;
 }
@@ -440,10 +459,9 @@ static void finish_notice(void)
     label(12, 229, 216, 16, TEXT, LV_TEXT_ALIGN_LEFT, copy->keep_on);
 }
 
-static void choose_language(lv_event_t *event)
+static void commit_language(lv_obj_t *roller)
 {
     if (!lp_ui_needs_language()) return;
-    lv_obj_t *roller = lv_event_get_user_data(event);
     lp_language_t id = lp_language_at(lv_roller_get_selected(roller));
     if (!id) return;
     lp_settings_t settings = lp_settings_get();
@@ -454,8 +472,13 @@ static void choose_language(lv_event_t *event)
     observed_settings_language = settings.language;
     atomic_store(&configured_language, id);
 #if CONFIG_LP_AUTO_PAIR_UNOWNED
-    if (snapshot().pairing.link == LP_LINK_READY) lp_ble_touch_enrollment(true);
+    if (snapshot().pairing.link == LP_LINK_READY) lp_ble_local_enrollment(true);
 #endif
+}
+
+static void choose_language(lv_event_t *event)
+{
+    commit_language(lv_event_get_user_data(event));
 }
 
 static void preview_language(lv_event_t *event)
@@ -701,20 +724,27 @@ static void menu_language_toggle(lv_event_t *event)
     }
 }
 
-static void menu_language_save(lv_event_t *event)
+static bool save_language(lp_language_t id)
 {
-    const lp_ui_state_t state = snapshot();
-    if (ota_locks_menu(&state)) return;
-    lv_obj_t *roller = lv_event_get_user_data(event);
-    const lp_language_t id = lp_language_at(lv_roller_get_selected(roller));
-    if (lp_language_index(id) < 0) return;
+    if (lp_language_index(id) < 0) return false;
     lp_settings_t settings = lp_settings_get();
     if (id != settings.language) settings.automatic = false;
     settings.language = id;
     if (save_settings(settings)) {
         atomic_store(&configured_language, id);
         ui.menu_language_index = (unsigned)lp_language_index(id);
+        return true;
     }
+    return false;
+}
+
+static void menu_language_save(lv_event_t *event)
+{
+    const lp_ui_state_t state = snapshot();
+    if (ota_locks_menu(&state)) return;
+    lv_obj_t *roller = lv_event_get_user_data(event);
+    const lp_language_t id = lp_language_at(lv_roller_get_selected(roller));
+    save_language(id);
 }
 
 static void menu_language(const lp_settings_t *settings)
@@ -855,13 +885,21 @@ static void draw_menu(const lp_ui_state_t *state)
         label(18, 248, 204, 12, RED, LV_TEXT_ALIGN_LEFT, ui.menu_notice);
 }
 
+static void key_hint(int y, const char *key, const char *text, uint32_t color)
+{
+    int key_width = strlen(key) > 4 ? 65 : 42;
+    label(10, y, key_width, 12, MUTED, LV_TEXT_ALIGN_LEFT, key);
+    label(10 + key_width, y, 152 - key_width, 12, color, LV_TEXT_ALIGN_RIGHT, text);
+}
+
 static void draw_languages(void)
 {
-    lv_obj_t *prompt = label(12, 40, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, translations[0].prompt);
+    int width = ui.compact ? 148 : 216;
+    lv_obj_t *prompt = label(12, 40, width, ui.compact ? 20 : 24, TEXT, LV_TEXT_ALIGN_LEFT, translations[0].prompt);
     lv_obj_t *roller = lv_roller_create(ui.screen);
     lv_obj_remove_style_all(roller);
-    place(roller, 12, 76);
-    lv_obj_set_width(roller, unit(216));
+    place(roller, 12, ui.compact ? 90 : 76);
+    lv_obj_set_width(roller, unit(width));
     lv_obj_set_style_text_font(roller, font(20), 0);
     lv_obj_set_style_text_align(roller, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_text_line_space(roller, unit(18), 0);
@@ -874,6 +912,13 @@ static void draw_languages(void)
     lv_roller_set_options(roller, language_names, LV_ROLLER_MODE_INFINITE);
     lv_roller_set_visible_row_count(roller, 3);
     lv_obj_add_event_cb(roller, preview_language, LV_EVENT_VALUE_CHANGED, prompt);
+    if (ui.compact) {
+        ui.roller = roller;
+        ui.language_prompt = prompt;
+        key_hint(235, "BOOT", ">", TEXT);
+        key_hint(272, "BOOT 1 s", "OK", LIME);
+        return;
+    }
 
     int pad = ui.board.corner_inset / 2;
     lv_obj_t *confirm = box(12 + pad, 212, 216 - 2 * pad, 54, 12, LIME);
@@ -889,6 +934,198 @@ static void compare_click(lv_event_t *event)
     lp_ble_compare(reply >> 1, (reply & 1u) != 0);
 }
 
+/* Narrow portrait panels use native pixels. Keep the same screen model, text,
+ * palette, status line updates and action handlers as the touch layout. */
+static lv_obj_t *compact_text(int y, int height, int px, uint32_t color, const char *text)
+{
+    lv_point_t bounds;
+    while (px > 12) {
+        lv_text_get_size(&bounds, text, font(px), 0, 0, 152, LV_TEXT_FLAG_NONE);
+        if (bounds.y <= height) break;
+        --px;
+    }
+    lv_obj_t *item = label(10, y, 152, px, color, LV_TEXT_ALIGN_CENTER, text);
+    lv_obj_set_style_text_line_space(item, 0, 0);
+    return item;
+}
+
+static const uint8_t brightness_steps[] = LP_CHOICES_BRIGHTNESS;
+
+static void key_menu_draw(void)
+{
+    if (ui.menu_page == MENU_LANGUAGE) {
+        draw_languages();
+        lv_roller_set_selected(ui.roller, ui.menu_language_index, LV_ANIM_OFF);
+        lv_label_set_text(ui.language_prompt, translations[ui.menu_language_index].prompt);
+        return;
+    }
+    if (ui.menu_page == MENU_DISPLAY) {
+        char percent[8];
+        snprintf(percent, sizeof(percent), "%u%%", (unsigned)ui.key_level);
+        compact_text(55, 55, 20, TEXT, copy->menu_brightness);
+        compact_text(135, 50, 36, LIME, percent);
+    } else if (ui.menu_page == MENU_RADIO) {
+        compact_text(14, 38, 16, TEXT, menu_page_title(MENU_RADIO));
+        for (unsigned i = 0; i < 6; ++i) {
+            label(10, 55 + i * 31, 66, 12, MUTED, LV_TEXT_ALIGN_LEFT, copy->menu_families[i]);
+            ui.menu_line[i + 1] = label(76, 55 + i * 31, 86, 12, TEXT, LV_TEXT_ALIGN_RIGHT, "");
+        }
+        key_hint(266, "BOOT", copy->actions[LP_ACTION_BACK], LIME);
+        return;
+    } else {
+        const char *items[] = {copy->actions[LP_ACTION_INFO], menu_page_title(MENU_RADIO),
+                               copy->menu_brightness, menu_page_title(MENU_LANGUAGE),
+                               copy->actions[LP_ACTION_BACK]};
+        compact_text(10, 30, 20, TEXT, copy->menu_title);
+        for (unsigned i = 0; i < KEY_COUNT; ++i) {
+            int y = 44 + 37 * i;
+            if (i == ui.key_item) box(6, y, 160, 36, 8, SURFACE);
+            compact_text(y + 2, 32, 16, i == ui.key_item ? LIME : TEXT, items[i]);
+        }
+    }
+    key_hint(235, "BOOT", ">", TEXT);
+    key_hint(272, "BOOT 1 s", "OK", LIME);
+}
+
+static void key_menu_press(lp_ui_press_t press)
+{
+    bool accept = press == LP_PRESS_LONG;
+    ui.drawn = false;
+    if (ui.menu_page == MENU_INDEX) {
+        if (!accept) {
+            ui.key_item = (ui.key_item + 1) % KEY_COUNT;
+            return;
+        }
+        switch (ui.key_item) {
+            case KEY_INFO: ui.menu_open = false; ui.details = true; break;
+            case KEY_RADIO: ui.menu_page = MENU_RADIO; break;
+            case KEY_LEVEL:
+                ui.key_level = lp_settings_get().brightness;
+                ui.menu_page = MENU_DISPLAY;
+                break;
+            case KEY_LANGUAGE: {
+                int index = lp_language_index(language);
+                ui.menu_language_index = index < 0 ? 0u : (unsigned)index;
+                ui.menu_page = MENU_LANGUAGE;
+                break;
+            }
+            case KEY_EXIT: ui.menu_open = false; break;
+        }
+        return;
+    }
+    if (ui.menu_page == MENU_DISPLAY) {
+        if (!accept) {
+            unsigned i = 0;
+            while (i < sizeof brightness_steps && brightness_steps[i] <= ui.key_level) ++i;
+            ui.key_level = brightness_steps[i % sizeof brightness_steps];
+            return;
+        }
+        lp_settings_t settings = lp_settings_get();
+        settings.brightness = ui.key_level;
+        if (!save_settings(settings)) return;
+    } else if (ui.menu_page == MENU_LANGUAGE) {
+        if (!accept) {
+            ui.menu_language_index = (ui.menu_language_index + 1) % (sizeof translations / sizeof translations[0]);
+            return;
+        }
+        if (!save_language(lp_language_at(ui.menu_language_index))) return;
+    }
+    ui.menu_page = MENU_INDEX;
+}
+
+static void compact_screen(lp_ui_screen_t screen, const lp_ui_state_t *state, const struct view *view)
+{
+    if (screen == LP_SCREEN_BOOT) {
+        logo(24, 78, 124);
+        compact_text(166, 34, 24, TEXT, "Lanephase");
+        compact_text(205, 56, 14, MUTED, copy->boot);
+        return;
+    }
+    logo(8, 13, 17);
+    label(27, 12, 66, 12, TEXT, LV_TEXT_ALIGN_LEFT, "Lanephase");
+    lv_obj_t *id = label(95, 12, 56, 12, MUTED, LV_TEXT_ALIGN_RIGHT,
+                         strlen(ui.device) == 7 ? ui.device : "---");
+    lv_obj_set_style_text_letter_space(id, -1, 0);
+    box(154, 15, 9, 9, 5, screen == LP_SCREEN_LANGUAGE ? LIME : view->color);
+    box(10, 34, 152, 1, 0, DIVIDER);
+    if (screen == LP_SCREEN_LANGUAGE) {
+        draw_languages();
+        return;
+    }
+    ui.comparison_token = state->pairing.comparison_token;
+    if (screen == LP_SCREEN_PAIRING) {
+        ui.qr_deadline = state->pairing.deadline_ms;
+        if (ui.comparison_token) {
+            compact_text(62, 54, 20, TEXT, copy->compare);
+            ui.line[0] = compact_text(124, 45, 36, AMBER, "");
+            ui.line[2] = compact_text(181, 30, 20, MUTED, "");
+            key_hint(229, "BOOT", copy->no, TEXT);
+            key_hint(270, "BOOT 1 s", copy->yes, LIME);
+            return;
+        }
+        compact_text(40, 42, 16, TEXT, view->heading);
+        if (!qr_code(state->pairing.passkey, state->pairing.numeric))
+            compact_text(120, 65, 16, MUTED, copy->select_device);
+        if (!state->pairing.numeric) {
+            ui.line[0] = label(10, 229, 74, 20, AMBER, LV_TEXT_ALIGN_RIGHT, "");
+            ui.line[1] = label(88, 229, 74, 20, AMBER, LV_TEXT_ALIGN_LEFT, "");
+        }
+        ui.line[2] = compact_text(state->pairing.numeric ? 237 : 254, 28, 20, MUTED, "");
+    } else {
+        compact_text(46, 55, 20, TEXT, view->heading);
+        if (view->caption) compact_text(103, 37, 14, view->color, view->caption);
+        if (view->title) {
+            box(6, 116, 160, 111, 10, SURFACE);
+            compact_text(125, 40, 16, TEXT, view->title);
+            compact_text(167, 56, 14, MUTED, view->body ? view->body : ui.version);
+        }
+        switch (screen) {
+            case LP_SCREEN_CONNECTED:
+            case LP_SCREEN_NO_DATA:
+                box(6, 144, 160, 62, 8, SURFACE);
+                box(6, 214, 160, 62, 8, SURFACE);
+                compact_text(150, 18, 12, MUTED, copy->reception);
+                compact_text(220, 18, 12, MUTED, copy->duration);
+                ui.line[0] = compact_text(173, 30, 16, state->packets_per_second ? LIME : TEXT, "");
+                ui.line[1] = compact_text(241, 30, 20, TEXT, "");
+                break;
+            case LP_SCREEN_INFO:
+                compact_text(104, 20, 12, MUTED, copy->firmware);
+                compact_text(123, 40, 14, TEXT, ui.version);
+                compact_text(167, 18, 12, MUTED, copy->board);
+                compact_text(187, 23, 16, TEXT, ui.board.board_name);
+                compact_text(219, 18, 12, MUTED, copy->rx);
+                ui.line[0] = compact_text(239, 30, 16, TEXT, "");
+                break;
+            case LP_SCREEN_USB_OPEN:
+                ui.line[0] = compact_text(244, 30, 20, MUTED, "");
+                break;
+            case LP_SCREEN_RECEIVING:
+                ui.line[0] = compact_text(154, 50, 36, TEXT, "");
+                box(10, 210, 152, 8, 4, DIVIDER);
+                ui.progress = box(10, 210, 1, 8, 4, LIME);
+                /* fall through */
+            case LP_SCREEN_VERIFYING:
+                compact_text(253, 48, 16, MUTED, copy->keep_on);
+                break;
+            default: break;
+        }
+    }
+    lp_ui_action_t action = lp_ui_action(screen, ui.board.key_down != NULL);
+    if (action == LP_ACTION_PAIR && state->ota == LP_OTA_IDLE) {
+        if (state->pairing.local_pairing) key_hint(241, "BOOT", copy->pair, TEXT);
+        key_hint(275, "BOOT 1 s", copy->menu_title, LIME);
+        return;
+    }
+    if ((action == LP_ACTION_PAIR || action == LP_ACTION_CANCEL_PAIR) && !state->pairing.local_pairing) return;
+    if (action == LP_ACTION_INFO && state->ota == LP_OTA_IDLE) {
+        key_hint(281, "BOOT", copy->menu_title, LIME);
+        return;
+    }
+    if (action) key_hint(action == LP_ACTION_RESTART ? 270 : 281, action == LP_ACTION_RESTART ? "BOOT 1 s" : "BOOT",
+                         action == LP_ACTION_PAIR ? copy->pair : copy->actions[action], LIME);
+}
+
 static void draw(lp_ui_screen_t screen, const lp_ui_state_t *state)
 {
     lv_obj_clean(ui.screen);
@@ -898,10 +1135,15 @@ static void draw(lp_ui_screen_t screen, const lp_ui_state_t *state)
     memset(ui.menu_line, 0, sizeof(ui.menu_line));
     ui.progress = NULL;
     if (ui.menu_open) {
-        draw_menu(state);
+        if (ui.compact) key_menu_draw();
+        else draw_menu(state);
         return;
     }
     const struct view *view = &copy->views[screen];
+    if (ui.compact) {
+        compact_screen(screen, state, view);
+        return;
+    }
     if (screen == LP_SCREEN_LANGUAGE) {
         header(LIME);
         draw_languages();
@@ -1038,6 +1280,56 @@ static void touch_read(lv_indev_t *input, lv_indev_data_t *data)
     }
 }
 
+/* Only an intentional press beginning and ending on the same view counts.
+ * Redraws, boot-held keys and changed comparison tokens require release first. */
+static lp_ui_key_t key;
+static void read_key(lv_timer_t *timer)
+{
+    (void)timer;
+    const uint32_t now = now_ms();
+    const lp_ui_press_t press = lp_ui_key_poll(&key, ui.board.key_down(), now);
+    if (!press || !ui.drawn) return;
+    const lp_ui_state_t state = snapshot();
+    const lp_ui_screen_t screen = lp_ui_first_run(lp_ui_screen(&state, ui.details, now),
+                                                 lp_ui_needs_language());
+    if (screen != ui.active) return;
+    if (ui.menu_open) {
+        if (!ota_locks_menu(&state) && screen != LP_SCREEN_PAIRING &&
+            screen != LP_SCREEN_SECURING) key_menu_press(press);
+        return;
+    }
+    if (screen == LP_SCREEN_LANGUAGE) {
+        if (press == LP_PRESS_LONG) {
+            commit_language(ui.roller);
+        } else {
+            unsigned next = (lv_roller_get_selected(ui.roller) + 1u) %
+                            (sizeof(translations) / sizeof(translations[0]));
+            lv_roller_set_selected(ui.roller, next, LV_ANIM_ON);
+            lv_label_set_text(ui.language_prompt, translations[next].prompt);
+        }
+        return;
+    }
+    if (screen == LP_SCREEN_PAIRING) {
+        if (ui.comparison_token != state.pairing.comparison_token ||
+            ui.qr_deadline != state.pairing.deadline_ms) return;
+        if (ui.comparison_token) {
+            lp_ble_compare(ui.comparison_token, press == LP_PRESS_LONG);
+            return;
+        }
+    }
+    const lp_ui_action_t action = lp_ui_action(screen, true);
+    if (lp_ui_key_menu(action, press) && !ota_locks_menu(&state)) {
+        ui.key_item = KEY_INFO;
+        ui.menu_page = MENU_INDEX;
+        ui.menu_open = true;
+        ui.drawn = false;
+        return;
+    }
+    if ((action == LP_ACTION_PAIR || action == LP_ACTION_CANCEL_PAIR) && !state.pairing.local_pairing) return;
+    if (action == LP_ACTION_RESTART && press != LP_PRESS_LONG) return;
+    perform_action(action);
+}
+
 static void refresh(lv_timer_t *timer)
 {
     (void)timer;
@@ -1048,6 +1340,7 @@ static void refresh(lv_timer_t *timer)
         const lp_language_t previous_language = observed_settings_language;
         observed_settings_revision = settings.revision;
         observed_settings_language = settings.language;
+        if (ui.compact) ui.menu_open = false;
         if (ui.menu_page == MENU_LANGUAGE && settings.language != previous_language) {
             int index = lp_language_index(settings.language);
             ui.menu_language_index = index < 0 ? 0u : (unsigned)index;
@@ -1066,6 +1359,18 @@ static void refresh(lv_timer_t *timer)
         language = next;
         ui.drawn = false;
     }
+    lp_ui_screen_t base = lp_ui_screen(&state, false, now);
+    if (base == LP_SCREEN_PAIRING || base == LP_SCREEN_SECURING) {
+        ui.details = false;
+        if (ui.compact && ui.menu_open) {
+            ui.menu_open = false;
+            ui.drawn = false;
+        }
+    }
+    if (ui.compact && ui.menu_open && now - ui.last_touch_ms >= 30000u) {
+        ui.menu_open = false;
+        ui.drawn = false;
+    }
     lp_ui_screen_t screen = lp_ui_screen(&state, ui.details, now);
     screen = lp_ui_first_run(screen, lp_ui_needs_language());
     if (ui.menu_open && ota_locks_menu(&state)) {
@@ -1080,7 +1385,11 @@ static void refresh(lv_timer_t *timer)
         brighten();
         ui.drawn = true;
         ui.active = screen;
+        key = (lp_ui_key_t){0};
         draw(screen, &state);
+        if (ui.compact && ui.board.set_brightness)
+            ui.board.set_brightness(ui.menu_open && ui.menu_page == MENU_DISPLAY ?
+                                    ui.key_level : settings.brightness);
     }
     bool idle_screen = ui.menu_open || screen == LP_SCREEN_CONNECTED || screen == LP_SCREEN_NO_DATA ||
                        screen == LP_SCREEN_READY || screen == LP_SCREEN_WAITING ||
@@ -1143,7 +1452,7 @@ static void refresh(lv_timer_t *timer)
             snprintf(value, sizeof(value), "%u %%", (unsigned)state.ota_percent);
             set_line(0, value);
             if (ui.progress) {
-                lv_obj_set_width(ui.progress, unit(216 * state.ota_percent / 100));
+                lv_obj_set_width(ui.progress, unit((ui.compact ? 152 : 216) * state.ota_percent / 100));
                 if (!state.ota_percent) lv_obj_add_flag(ui.progress, LV_OBJ_FLAG_HIDDEN);
                 else lv_obj_remove_flag(ui.progress, LV_OBJ_FLAG_HIDDEN);
             }
@@ -1197,9 +1506,10 @@ void lp_ui_start(void)
     int w = lv_display_get_horizontal_resolution(ui.board.display);
     int h = lv_display_get_vertical_resolution(ui.board.display);
     unsigned sx = (unsigned)(w * 1000 / WIDTH), sy = (unsigned)(h * 1000 / HEIGHT);
-    ui.scale = sx < sy ? sx : sy;
-    ui.x_offset = (w - unit(WIDTH)) / 2;
-    ui.y_offset = (h - unit(HEIGHT)) / 2;
+    ui.compact = w < WIDTH && h >= 320 && w >= 172 && ui.board.key_down;
+    ui.scale = ui.compact ? 1000 : (sx < sy ? sx : sy);
+    ui.x_offset = (w - unit(ui.compact ? 172 : WIDTH)) / 2;
+    ui.y_offset = (h - unit(ui.compact ? 320 : HEIGHT)) / 2;
     ui.screen = lv_display_get_screen_active(ui.board.display);
     lv_obj_remove_style_all(ui.screen);
     lv_obj_remove_flag(ui.screen, LV_OBJ_FLAG_SCROLLABLE);
@@ -1215,6 +1525,10 @@ void lp_ui_start(void)
     snprintf(ui.version, sizeof(ui.version), "v%.24s", esp_app_get_description()->version);
     char *suffix = strchr(ui.version, '@');
     if (suffix) *suffix = '\0';
+    if (ui.board.key_down && !lv_timer_create(read_key, 20, NULL)) {
+        lvgl_port_unlock();
+        return;
+    }
     if (lv_timer_create(refresh, 200, NULL)) {
         if (ui.board.touch && ui.board.set_brightness) {
             ui.original_touch_read = lv_indev_get_read_cb(ui.board.touch);

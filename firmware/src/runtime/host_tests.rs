@@ -195,6 +195,24 @@ fn capture_backpressure_statistics_and_link_reset() {
 }
 
 #[test]
+fn signed_receive_statistics_require_bounded_inline_payloads() {
+    use message_family::{classify, MessageFamily};
+    let frame = its_frame(2003, 5, 2, 0x12);
+    let mut wrapped = frame[..36].to_vec();
+    wrapped.extend_from_slice(&[3, 129, 0, 64, 3, 128, 47]);
+    wrapped.extend_from_slice(&frame[36..]);
+    wrapped.push(0); // No signature verdict is implied by a family counter.
+    assert_eq!(classify(&wrapped), MessageFamily::Mapem);
+    for end in 0..wrapped.len() {
+        assert_eq!(classify(&wrapped[..end]), MessageFamily::Other);
+    }
+    for bad in [0, 46, 48, 128, 129, 130, 255] {
+        wrapped[42] = bad;
+        assert_eq!(classify(&wrapped), MessageFamily::Other);
+    }
+}
+
+#[test]
 fn message_family_counts_cover_accepted_captures_only() {
     let _guard = SERIAL.lock().unwrap();
     for counter in &MESSAGE_FAMILY_COUNTS {
