@@ -9,6 +9,7 @@ typedef struct {
     lv_indev_t *touch;
     void (*set_brightness)(uint8_t percent);
     const char *board_name;
+    uint8_t corner_inset; // Extra horizontal margin at the top and bottom, in design units.
 } lp_ui_display_t;
 
 esp_err_t lp_ui_board_init(lp_ui_display_t *out);

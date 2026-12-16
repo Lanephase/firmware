@@ -33,6 +33,8 @@ build_dir="$(cd "$build_dir" && pwd)"
 idf_args=(-B "$build_dir" -D IDF_TARGET=esp32c5 -D "SDKCONFIG=$build_dir/sdkconfig" -D "SDKCONFIG_DEFAULTS=$defaults")
 if [[ "$variant" == production ]]; then
   idf_args+=(-D "LP_PRODUCTION_BOARD=$board")
+elif [[ "$variant" == lab ]]; then
+  idf_args+=(-D "LP_OPEN_BOARD=$board" -D "LP_LAB_BOARD=$board")
 elif [[ "$variant" == open-ota ]]; then
   idf_args+=(-D "LP_OPEN_BOARD=$board")
 fi

@@ -4,6 +4,15 @@ GitHub is the source of truth for Lanephase releases. Release Please prepares
 the version and changelog pull request for `firmware/`. During hardware
 qualification the workflow runs in pull-request-only mode.
 
+## Board eligibility
+
+Set `releaseEnabled` in `firmware/images.json` for each board. Only a literal
+JSON `true` qualifies a board for release builds, official signing, packaging
+and upload verification. Only the Waveshare ESP32-C5-Touch-LCD-1.69 is
+currently enabled. The full catalog stays available for local board previews.
+CI uses `--ci-all-boards` for unsigned inputs and disposable test keys only.
+Eligibility never replaces the required physical qualification report.
+
 ## OTA qualification
 
 Signed BLE OTA was integrated in [PR #5](https://github.com/Lanephase/firmware/pull/5).
@@ -29,29 +38,44 @@ candidate commit, then complete these acceptance checks:
   files. Keep the signing key outside GitHub and record the trust anchor and
   image digests with the release evidence.
 
-## Lanephase macOS release package
+## Lanephase firmware packages
 
-A qualified GitHub release includes `firmware-index.json`, its detached
-64-byte Ed25519 signature `firmware-index.json.sig` and every listed binary.
-Schema 2 signs the exact UTF-8 bytes. The index embeds a 480 × 570 PNG per
-board as Base64, so each release retains its own graphics without a separate
-asset host. The drawings are schematic and do not document pin locations.
-Each image is bound to the tag, board, chip, mode, size and SHA-256 digest.
-Only recovery images include flash segments. The signed OTA app additionally
-requires the independent RSA-3072 Secure Boot signature and board identity.
+A release contains a schema 3 `firmware-index.json`, its detached 64-byte
+Ed25519 signature `firmware-index.json.sig` and one
+`lanephase-<board>-<profile>-<tag>.lpfw` per qualified board/profile pair.
+Only the `package` field denotes a GitHub download. The logical image IDs
+in `file` identify the OTA and USB views inside the same package.
 
-The Mac pins the SubjectPublicKeyInfo DER encoding of `firmware/index-public.pem`.
-Coordinate key changes with the app before using a new signer. Keep private
-keys on the offline signer. Never place private keys in the output directory.
-Use OpenSSL 3 or newer. From `firmware/`, generate the input manifest with
-`scripts/build_images.py` using the exact Cargo version without a v prefix.
+LPFW v1 uses a flat ZIP with stored entries, no extra fields, no comments,
+no data descriptors and a 10 MiB limit. The files are `manifest.json`,
+`manifest.sig`, `board.png`, then `bootloader.bin`, `partition-table.bin`,
+`ota-data.bin` and `firmware.bin`. Production omits the three installation
+components. The manifest binds component sizes and SHA-256 digests, board,
+artwork, tag, minimum app version, CTG1 major version, profile and capabilities.
+Ed25519 authenticates the exact JSON bytes. Each application also carries
+the ESP-IDF RSA signature for its own profile. The packager verifies that
+signature before signing the manifest. Apple and browser clients pin the
+Ed25519 key. The installed receiver checks its own RSA trust anchor on OTA.
+
+The macOS manager and browser support deliberate manual installation of a
+Community or Lab package. The browser only offers manual installation.
+The Mac also supports offline installation from an LPFW file. The firmware
+manager identifies a running receiver before downloading a USB update.
+BLE and USB updates require matching profile and board hash, a newer version,
+a compatible layout and permission. Production has no recovery payload.
+An app must check live receiver capabilities independently of package metadata.
+
+Keep private keys on the offline signer. Never place private keys in the output
+directory. Use OpenSSL 3 or newer from `firmware/`.
+
 ### Signing identities
 
 | Product | Receiver profile | Image | Pinned public key |
 | --- | --- | --- | --- |
 | Lanephase Community | 1 | open-ota and the identical app inside open-recovery | [community-public.pem](../firmware/community-public.pem) |
+| Lanephase Lab | 1 | lab-ota and the identical app inside lab-recovery | [lab-public.pem](../firmware/lab-public.pem) |
 | Lanephase Production | 2 | ota | [production-public.pem](../firmware/production-public.pem) |
-| Both | Release catalog | firmware-index.json | [index-public.pem](../firmware/index-public.pem) |
+| All profiles | Release catalog and package | firmware-index.json and manifest.json | [index-public.pem](../firmware/index-public.pem) |
 
 Use the trusted signing host with OpenSSL 3, ESP-IDF's espsecure and fnox.
 Review the exact commit, build provenance and board configuration before signing.
@@ -63,6 +87,7 @@ random challenges and rejects crossed keys without creating a firmware image.
 ```sh
 python3 scripts/profile_signing.py self-test
 python3 scripts/profile_signing.py sign --profile community --board "$BOARD" --version "$VERSION" --build "$COMMUNITY_BUILD" --out "$COMMUNITY_APPS"
+python3 scripts/profile_signing.py sign --profile lab --board "$BOARD" --version "$VERSION" --build "$LAB_BUILD" --out "$LAB_APPS"
 python3 scripts/profile_signing.py sign --profile production --board "$BOARD" --version "$VERSION" --build "$PRODUCTION_BUILD" --out "$PRODUCTION_APPS"
 ```
 
@@ -73,15 +98,18 @@ The public key fingerprints below are SHA-256 over DER SubjectPublicKeyInfo for
 signer identification only. Never use these values as eFuse programming inputs.
 
 - Community `50f44bb870ab931047c5f9978b672ddeb74a7cadb5902eba47791b1022e54eb8`
+- Lab `729c2ded60a0c42974a4822c394b9ad57a32d23cb0add216175ea2696584ac58`
 - Production `8dd2447d917b31d5719a44b30b91e1484c789422969c9776fc3ebb6a5c023e63`
 
-After qualification, create one signed package from the Community manifest
-and the two directories of signed applications. Repeat --board for additional
-qualified boards. Only include a profile when it has been tested. Omit --ota
-when distributing Community only. The output directory must be new.
+After qualification, pass one --image tuple for each qualified combination.
+Omit unqualified variants. Supply a new output directory and a stable tag.
+Transfer the full build directory including flasher_args.json and its inputs.
 
 ```sh
-python3 scripts/release_index.py package --fnox --source "$INPUTS" --out "$PACKAGE" --board "$BOARD" --open-ota "$COMMUNITY_APPS" --ota "$PRODUCTION_APPS"
+python3 scripts/lpfw.py --tag "$TAG" --out "$PACKAGE" \
+  --image "$BOARD" community "$COMMUNITY_BUILD" "$COMMUNITY_APPS/$BOARD.bin" \
+  --image "$BOARD" lab "$LAB_BUILD" "$LAB_APPS/$BOARD.bin" \
+  --image "$BOARD" production "$PRODUCTION_BUILD" "$PRODUCTION_APPS/$BOARD.bin"
 python3 scripts/release_index.py verify "$PACKAGE" --public index-public.pem --tag "$TAG"
 ```
 
@@ -118,19 +146,16 @@ offline signer. Never flash or distribute unsigned build inputs.
 
 ```sh
 BOARD=waveshare-c5-touch-lcd-169
-python3 scripts/build_images.py --open-ota --version "$VERSION" --board "$BOARD" --out "$INPUTS"
-python3 scripts/profile_signing.py sign --profile community --board "$BOARD" --version "$VERSION" --build "build-release-lanephase-$BOARD" --out "$COMMUNITY_APPS"
-python3 scripts/release_index.py package --fnox --source "$INPUTS" --out "$PACKAGE" --board "$BOARD" --open-ota "$COMMUNITY_APPS"
+python3 scripts/build_images.py --open-ota --version "$VERSION" --board "$BOARD" --out "$INPUTS/community"
+python3 scripts/build_images.py --lab --version "$VERSION" --board "$BOARD" --out "$INPUTS/lab"
+COMMUNITY_BUILD="build-release-lanephase-$BOARD-open-ota"
+LAB_BUILD="build-release-lanephase-$BOARD-lab"
 ```
 
-Sign the initial app as well as every update. The packager verifies that the
-signed app matches the build, generates open-recovery and open-ota together
-and checks that the installed app matches the OTA bytes. Use the Mac manager
-for the initial USB installation. Check the existing partition layout before
-migration. Never use a production board for this procedure. Subsequent
-updates require a higher version, the same board profile and the same signer.
-The private report must cover both artifacts including wrong-key and unsigned
-image rejection. Do not claim physical qualification based on host tests.
+Community and Production are receive-only. Lab is currently limited to the
+Waveshare Touch 1.69. Changing Community ↔ Lab requires a deliberate USB
+installation with a compatible partition layout. Both software profiles
+require separate RSA keys. Verify cross-profile rejection in both directions.
 
 ### Private hardware report
 

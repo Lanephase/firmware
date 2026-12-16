@@ -9,6 +9,7 @@
 #include <stdio.h>
 
 #include "esp_err.h"
+#include "esp_attr.h"
 #include "esp_random.h"
 #include "esp_mac.h"
 #include "freertos/FreeRTOS.h"
@@ -90,7 +91,7 @@ static QueueHandle_t tx_free_queue;
 static QueueHandle_t tx_capture_queue;
 static QueueHandle_t tx_control_queue;
 static TaskHandle_t tx_task_handle;
-static ble_tx_slot_t tx_slots[LP_BLE_TX_QUEUE_DEPTH];
+static EXT_RAM_BSS_ATTR ble_tx_slot_t tx_slots[LP_BLE_TX_QUEUE_DEPTH];
 static uint16_t tx_value_handle;
 static _Atomic uint16_t conn_handle = LP_BLE_INVALID_CONN_HANDLE;
 static _Atomic bool notify_enabled;
@@ -114,6 +115,17 @@ static struct ble_npl_event touch_open_event, touch_cancel_event;
 static struct ble_npl_callout enrollment_timer;
 static bool display_passkey, local_enrollment, pairing_failed, pairing_expired, usb_enrollment;
 static uint32_t enrollment_passkey;
+static uint32_t comparison_sequence, pending_comparison;
+static bool comparison_approved;
+static struct ble_npl_event comparison_event;
+static _Atomic uint32_t comparison_reply;
+
+static void clear_comparison(void)
+{
+    enrollment_passkey = 0u;
+    pending_comparison = 0;
+    comparison_approved = false;
+}
 static _Atomic uint32_t connection_epoch;
 static _Atomic uint32_t tx_bytes_total;
 static _Atomic uint32_t tx_notifications_total;
@@ -190,12 +202,14 @@ static void publish_pairing(void)
     lp_ui_pairing_t ui = {
         .local_pairing = local_enrollment && !(enrollment_pending() && usb_enrollment),
         .deadline_ms = (uint32_t)(enrollment_deadline_us / 1000),
+        .numeric = local_enrollment,
+        .comparison_token = pending_comparison,
         .passkey = enrollment_passkey,
     };
     if (!owner_store_ready) ui.link = LP_LINK_ERROR;
     else if (link_secured) ui.link = LP_LINK_CONNECTED;
     else if (enrollment_pending()) {
-        ui.code_visible = display_passkey;
+        ui.code_visible = display_passkey && !comparison_approved;
         ui.link = !ui.code_visible && conn_handle == LP_BLE_INVALID_CONN_HANDLE ?
                   LP_LINK_USB_OPEN : LP_LINK_PAIRING;
     } else if (conn_handle != LP_BLE_INVALID_CONN_HANDLE) ui.link = LP_LINK_SECURING;
@@ -212,7 +226,7 @@ static void cancel_enrollment(bool expired)
     const uint16_t attempt = enrollment_conn_handle;
     enrollment_mode = ENROLLMENT_CLOSED;
     enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
-    enrollment_passkey = 0;
+    clear_comparison();
     pairing_failed = false;
     pairing_expired = expired;
     ble_npl_callout_stop(&enrollment_timer);
@@ -225,7 +239,49 @@ static void cancel_enrollment(bool expired)
 static void on_enrollment_timeout(struct ble_npl_event *event)
 {
     (void)event;
-    if (enrollment_pending()) cancel_enrollment(true);
+    if (!enrollment_pending()) return;
+    /* NPL ticks may expire early, or belong to the preceding QR window. */
+    int64_t remaining = enrollment_deadline_us - esp_timer_get_time();
+    if (remaining <= 0) {
+        cancel_enrollment(true);
+    } else {
+        uint32_t delay = (uint32_t)((remaining + 999) / 1000);
+        ble_npl_time_t ticks = ble_npl_time_ms_to_ticks32(delay);
+        (void)ble_npl_callout_reset(&enrollment_timer, ticks ? ticks : 1);
+    }
+}
+
+/* Only the host task answers SMP. A tap belongs to one particular prompt,
+ * even when a later connection reuses the same controller handle. */
+static void on_comparison(struct ble_npl_event *event)
+{
+    (void)event;
+    uint32_t reply = atomic_exchange(&comparison_reply, 0);
+    uint16_t handle = enrollment_conn_handle;
+    if (!pending_comparison || (reply >> 1) != pending_comparison ||
+        handle == LP_BLE_INVALID_CONN_HANDLE || handle != conn_handle) return;
+    if (esp_timer_get_time() >= enrollment_deadline_us) {
+        cancel_enrollment(true);
+        return;
+    }
+    pending_comparison = 0;
+    comparison_approved = (reply & 1u) != 0;
+    struct ble_sm_io input = {
+        .action = BLE_SM_IOACT_NUMCMP, .numcmp_accept = comparison_approved,
+    };
+    if (ble_sm_inject_io(handle, &input) != 0 || !input.numcmp_accept) {
+        cancel_enrollment(false);
+        return;
+    }
+    publish_pairing();
+}
+
+void lp_ble_compare(uint32_t token, bool accept)
+{
+    uint32_t empty = 0;
+    if (!token || !lp_ble_host_ready() ||
+        !atomic_compare_exchange_strong(&comparison_reply, &empty, (token << 1) | accept)) return;
+    ble_npl_eventq_put(nimble_port_get_dflt_eventq(), &comparison_event);
 }
 
 static void on_touch_open(struct ble_npl_event *event)
@@ -260,7 +316,8 @@ static void arm_enrollment(enum enrollment_mode mode)
     enrollment_mode = mode;
     usb_enrollment = mode == ENROLLMENT_OVER_USB;
     pairing_failed = pairing_expired = false;
-    if (display_passkey) {
+    clear_comparison();
+    if (display_passkey && !local_enrollment) {
         uint32_t random;
         do { random = esp_random(); } while (random >= UINT32_MAX - (UINT32_MAX % 1000000u));
         enrollment_passkey = random % 1000000u;
@@ -428,7 +485,7 @@ static void on_reset(int reason)
     link_secured = false;
     conn_handle = LP_BLE_INVALID_CONN_HANDLE;
     enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
-    enrollment_passkey = 0;
+    clear_comparison();
     enrollment_mode = ENROLLMENT_CLOSED;
     invalidate_session();
     clear_link_stats();
@@ -489,9 +546,19 @@ static int gap_event(struct ble_gap_event *event, void *arg)
     case BLE_GAP_EVENT_PASSKEY_ACTION: {
         const uint16_t handle = event->passkey.conn_handle;
         if (!display_passkey || handle != enrollment_conn_handle ||
-            event->passkey.params.action != BLE_SM_IOACT_DISP ||
+            event->passkey.params.action != (local_enrollment ? BLE_SM_IOACT_NUMCMP : BLE_SM_IOACT_DISP) ||
+            pending_comparison || comparison_approved ||
             esp_timer_get_time() > enrollment_deadline_us) {
             (void)ble_gap_terminate(handle, BLE_ERR_REM_USER_CONN_TERM);
+            return 0;
+        }
+        if (local_enrollment) {
+            if (++comparison_sequence > (UINT32_MAX >> 1)) comparison_sequence = 1;
+            pending_comparison = comparison_sequence;
+            enrollment_passkey = event->passkey.params.numcmp;
+            enrollment_deadline_us = esp_timer_get_time() + LP_BLE_ENROLLMENT_WINDOW_US;
+            (void)ble_npl_callout_reset(&enrollment_timer, ble_npl_time_ms_to_ticks32(30000));
+            publish_pairing();
             return 0;
         }
         struct ble_sm_io input = { .action = BLE_SM_IOACT_DISP, .passkey = enrollment_passkey };
@@ -516,7 +583,8 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         if (enrollment_conn_handle == event->enc_change.conn_handle) {
             /* Authorize only the committed identity. A failed cleanup cannot
              * grant a previous bond access and is retried at USB enrollment. */
-            if ((display_passkey && !desc.sec_state.authenticated) ||
+            if ((local_enrollment && !comparison_approved) ||
+                (display_passkey && !desc.sec_state.authenticated) ||
                 esp_timer_get_time() > enrollment_deadline_us ||
                 !peer_is_bonded(&desc.peer_id_addr) || save_owner(&desc.peer_id_addr) != ESP_OK) {
                 (void)ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
@@ -532,7 +600,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         }
         owner_authenticated = desc.sec_state.authenticated;
         link_secured = true;
-        enrollment_passkey = 0;
+        clear_comparison();
         ble_npl_callout_stop(&enrollment_timer);
         publish_pairing();
         refresh_link_stats(event->enc_change.conn_handle);
@@ -561,7 +629,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         invalidate_session();
         if (enrollment_conn_handle != LP_BLE_INVALID_CONN_HANDLE) {
             pairing_failed = true;
-            enrollment_passkey = 0;
+            clear_comparison();
             ble_npl_callout_stop(&enrollment_timer);
         }
         enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
@@ -808,6 +876,7 @@ esp_err_t lp_ble_init(lp_ble_rx_callback_t callback)
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) return err;
     ble_npl_event_init(&enroll_event, enroll_on_host, NULL);
+    ble_npl_event_init(&comparison_event, on_comparison, NULL);
     ble_npl_event_init(&touch_open_event, on_touch_open, NULL);
     ble_npl_event_init(&touch_cancel_event, on_touch_cancel, NULL);
     ble_npl_callout_init(&enrollment_timer, nimble_port_get_dflt_eventq(), on_enrollment_timeout, NULL);
@@ -820,7 +889,8 @@ esp_err_t lp_ble_init(lp_ble_rx_callback_t callback)
     ble_hs_cfg.sync_cb = on_sync;
     /* Keep NimBLE from evicting the active owner on store pressure. */
     ble_hs_cfg.store_status_cb = NULL;
-    ble_hs_cfg.sm_io_cap = display_passkey ? BLE_HS_IO_DISPLAY_ONLY : BLE_HS_IO_NO_INPUT_OUTPUT;
+    ble_hs_cfg.sm_io_cap = local_enrollment ? BLE_HS_IO_DISPLAY_YESNO :
+                           display_passkey ? BLE_HS_IO_DISPLAY_ONLY : BLE_HS_IO_NO_INPUT_OUTPUT;
     ble_hs_cfg.sm_bonding = 1;
     ble_hs_cfg.sm_mitm = 0;
     ble_hs_cfg.sm_sc = 1;

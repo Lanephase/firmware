@@ -5,15 +5,16 @@ cd "$(dirname "$0")/.."
 umask 077
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
 case "$1" in
-  open-ota)
-    version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-    python3 scripts/build_images.py --open-ota --version "$version" --board "$LP_BOARD" --out "$work/images"
-    bash scripts/ci_open_ota.sh "$work"
+  open-ota|lab)
+    python3 scripts/build_images.py --ci-all-boards --"$1" --version "$version" --board "$LP_BOARD" --out "$work/images"
+    profile=community
+    if [[ "$1" == lab ]]; then profile=lab; else bash scripts/ci_open_ota.sh "$work"; fi
+    python3 scripts/ci_lpfw.py --build "$profile" "build-release-lanephase-$LP_BOARD-$1" --version "$version" --board "$LP_BOARD"
     ;;
   development)
-    version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
-    python3 scripts/build_images.py --version "$version" --board "$LP_BOARD" --out "$work/images"
+    python3 scripts/build_images.py --ci-all-boards --version "$version" --board "$LP_BOARD" --out "$work/images"
     openssl genpkey -algorithm Ed25519 -out "$work/test.pem"
     openssl pkey -in "$work/test.pem" -pubout -out "$work/test.pub"
     python3 scripts/release_index.py package --source "$work/images" --out "$work/index" \
@@ -32,7 +33,8 @@ case "$1" in
       fi
       exit 0
     fi
-    grep -qx 'CONFIG_SECURE_BOOT=y' "$build_dir/sdkconfig"
+    python3 scripts/ci_lpfw.py --build production "$build_dir" --version "$version" --board "$LP_BOARD"
+    grep -qx 'CONFIG_SECURE_BOOT=y'  "$build_dir/sdkconfig"
     openssl genpkey -quiet -algorithm RSA -pkeyopt rsa_keygen_bits:3072 -out "$work/private.pem"
     openssl pkey -in "$work/private.pem" -pubout -out "$work/public.pem"
     python3 scripts/sign_ota.py --private-key "$work/private.pem" --public-key "$work/public.pem" \

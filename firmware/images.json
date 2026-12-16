@@ -2,6 +2,19 @@
   "boards": [
     {
       "id": "xiao-esp32c5",
+      "chip": "ESP32-C5",
+        "manufacturerURL": "https://www.seeedstudio.com/Seeed-Studio-XIAO-ESP32C5-p-6609.html",
+        "hints": {
+          "en": "Compact module · 8 MB flash",
+          "de": "Kompaktmodul · 8 MB Flash",
+          "es": "Módulo compacto · memoria flash de 8 MB",
+          "fr": "Module compact · mémoire flash 8 Mo",
+          "nl": "Compacte module · 8 MB flashgeheugen",
+          "pl": "Moduł kompaktowy · pamięć flash 8 MB",
+          "pt-PT": "Módulo compacto · memória flash de 8 MB"
+        },
+      "releaseEnabled": false,
+      "manufacturer": "Seeed Studio",
       "settings": {"version": 1, "code": 1, "flags": 28},
       "flashMiB": 8,
       "hintDE": "Kompaktmodul · 8 MB Flash",
@@ -11,6 +24,19 @@
     },
     {
       "id": "waveshare-c5-zero",
+      "chip": "ESP32-C5",
+        "manufacturerURL": "https://www.waveshare.com/esp32-c5-zero.htm",
+        "hints": {
+          "en": "Connect the external antenna before use.",
+          "de": "Externe Antenne vor dem Betrieb anschließen.",
+          "es": "Conecta la antena externa antes de usarlo.",
+          "fr": "Branchez l’antenne externe avant utilisation.",
+          "nl": "Sluit de externe antenne aan vóór gebruik.",
+          "pl": "Przed użyciem podłącz antenę zewnętrzną.",
+          "pt-PT": "Ligue a antena externa antes de utilizar."
+        },
+      "releaseEnabled": false,
+      "manufacturer": "Waveshare",
       "settings": {"version": 1, "code": 2, "flags": 28},
       "flashMiB": 4,
       "hintDE": "Externe Antenne vor dem Betrieb anschließen.",
@@ -20,15 +46,47 @@
     },
     {
       "id": "waveshare-c5-touch-lcd-169",
+      "chip": "ESP32-C5",
+        "manufacturerURL": "https://www.waveshare.com/product/esp32-related/boards-kits/esp32-c5/esp32-c5-touch-lcd-1.69.htm",
+        "hints": {
+          "en": "1.69″ touchscreen · 16 MB flash",
+          "de": "1,69″ Touchdisplay · 16 MB Flash",
+          "es": "Pantalla táctil de 1,69″ · memoria flash de 16 MB",
+          "fr": "Écran tactile 1,69″ · mémoire flash 16 Mo",
+          "nl": "Touchscreen van 1,69″ · 16 MB flashgeheugen",
+          "pl": "Ekran dotykowy 1,69″ · pamięć flash 16 MB",
+          "pt-PT": "Ecrã tátil de 1,69″ · memória flash de 16 MB"
+        },
+        "display": {
+          "width": 240,
+          "height": 280,
+          "inches": 1.69,
+          "touch": true
+        },
+      "releaseEnabled": true,
+      "manufacturer": "Waveshare",
       "settings": {"version": 1, "code": 3, "flags": 127},
       "flashMiB": 16,
       "hintDE": "1,69″ Touchdisplay · 16 MB Flash",
       "name": "Waveshare ESP32-C5-Touch-LCD-1.69",
-      "note": "Experimental receiver build. Touch UI included. Hardware validation pending.",
-      "experimental": true
+      "note": "1.69″ touchscreen · 16 MB flash.",
+      "experimental": false
     },
     {
       "id": "joyit-sbc-esp32c5",
+      "chip": "ESP32-C5",
+        "manufacturerURL": "https://joy-it.net/en/products/SBC-ESP32-C5",
+        "hints": {
+          "en": "Use the USB-C port labeled USB.",
+          "de": "USB-C-Anschluss mit der Aufschrift USB verwenden.",
+          "es": "Usa el puerto USB-C etiquetado como USB.",
+          "fr": "Utilisez le port USB-C portant l’étiquette USB.",
+          "nl": "Gebruik de USB-C-poort met het label USB.",
+          "pl": "Użyj portu USB-C oznaczonego USB.",
+          "pt-PT": "Utilize a porta USB-C identificada como USB."
+        },
+      "releaseEnabled": false,
+      "manufacturer": "Joy-IT",
       "settings": {"version": 1, "code": 4, "flags": 28},
       "flashMiB": 4,
       "hintDE": "USB-C-Anschluss mit der Aufschrift USB verwenden.",
@@ -38,6 +96,19 @@
     },
     {
       "id": "otm-i5r-r1",
+      "chip": "ESP32-C5",
+        "manufacturerURL": "https://opentrafficmap.org/",
+        "hints": {
+          "en": "Use the ESP32’s built-in USB-C port.",
+          "de": "Internen USB-C-Anschluss des ESP32 verwenden.",
+          "es": "Usa el puerto USB-C integrado del ESP32.",
+          "fr": "Utilisez le port USB-C intégré de l’ESP32.",
+          "nl": "Gebruik de ingebouwde USB-C-poort van de ESP32.",
+          "pl": "Użyj wbudowanego portu USB-C w ESP32.",
+          "pt-PT": "Utilize a porta USB-C integrada do ESP32."
+        },
+      "releaseEnabled": false,
+      "manufacturer": "OpenTrafficMap",
       "settings": {"version": 1, "code": 5, "flags": 28},
       "flashMiB": 8,
       "hintDE": "Internen USB-C-Anschluss des ESP32 verwenden.",

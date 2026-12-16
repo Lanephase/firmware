@@ -24,7 +24,7 @@ secure boot, radio policy or device credentials.
 
 1. Complete encrypted owner pairing, enable CTG1 notifications, query identity
    and discover capabilities. Derive the expected 12-hex board hash from the
-   board ID, prefixed with open: only for the signed-open profile.
+   board ID, prefixed with `open:` for Community or `lab:` for Lab. Production and development use the bare ID.
 2. Read the encrypted settings characteristic. Match the profile code, hash,
    flash layout, protocol version and allowed feature mask. Ignore unknown
    profiles or malformed replies. Discard state on disconnect or re-identification.

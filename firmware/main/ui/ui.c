@@ -24,7 +24,7 @@ enum {
 };
 static const char *UI_NAMESPACE = "lp-ui";
 static const char *OTA_CANDIDATE = "ota-slot";
-static const char PAIR_URL[] = "lanephase://";
+static const char PAIR_PREFIX[] = "lanephase://pair/";
 extern const uint8_t logo_pixels[] asm("_binary_lanephase_mark_rgb565_start");
 
 static portMUX_TYPE state_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -63,6 +63,7 @@ static struct {
     lv_obj_t *screen, *line[3], *progress;
     lv_obj_t *menu_line[8];
     lv_draw_buf_t *qr_buffer;
+    uint32_t qr_deadline, comparison_token;
     lv_image_dsc_t logo;
     bool details, drawn, dimmed, sleeping, suppress_touch;
     bool menu_open;
@@ -84,6 +85,7 @@ struct view {
 };
 
 struct translation {
+    const char *compare, *yes, *no;
     const char *prompt, *firmware, *board, *pair, *keep_on, *boot;
     const char *select_device, *passcode, *reception, *duration, *rx, *rate, *no_radio;
     const char *menu_title, *menu_confirm, *menu_cancel;
@@ -281,7 +283,7 @@ static void logo(int x, int y, int width)
 
 static bool ota_locks_menu(const lp_ui_state_t *state)
 {
-    return state->ota != LP_OTA_IDLE;
+    return state->ota != LP_OTA_IDLE || state->pairing.comparison_token != 0;
 }
 
 static void menu_header_click(lv_event_t *event)
@@ -313,18 +315,19 @@ static void menu_navigate_click(lv_event_t *event)
 
 static void header(uint32_t color)
 {
-    logo(11, 6, 23);
-    label(39, 8, 86, 14, TEXT, LV_TEXT_ALIGN_LEFT, "Lanephase");
-    label(125, 9, 56, 12, MUTED, LV_TEXT_ALIGN_RIGHT, ui.device);
-    box(187, 10, 12, 12, 6, color);
-    box(12, 27, 216, 1, 0, DIVIDER);
+    const int pad = ui.board.corner_inset;
+    logo(11 + pad, 9, pad ? 18 : 21);
+    label(37 + pad - (pad ? 4 : 0), pad ? 10 : 9, 80 - pad, pad ? 12 : 14, TEXT, LV_TEXT_ALIGN_LEFT, "Lanephase");
+    label(125 - pad, 10, 56, 12, MUTED, LV_TEXT_ALIGN_RIGHT, ui.device);
+    box(187 - pad, 11, 12, 12, 6, color);
+    box(12, 28, 216, 1, 0, DIVIDER);
     const lp_ui_state_t state = snapshot();
     if (!ui.board.touch || lp_ui_needs_language() || ota_locks_menu(&state)) return;
-    lv_obj_t *target = box(205, 2, 30, 25, 4, INK);
+    lv_obj_t *target = box(203 - pad, 3, 34 + pad, 25, 4, INK);
     lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(target, lv_color_hex(SURFACE), LV_STATE_PRESSED);
     lv_obj_add_event_cb(target, menu_header_click, LV_EVENT_CLICKED, NULL);
-    for (int i = 0; i < 3; ++i) box(213, 7 + i * 6, 14, 2, 1, color);
+    for (int i = 0; i < 3; ++i) box(213 - pad, 10 + i * 6, 14, 2, 1, color);
 }
 
 static const char *menu_page_title(enum menu_page page)
@@ -345,14 +348,15 @@ static const char *menu_page_title(enum menu_page page)
 
 static void menu_header(void)
 {
-    logo(11, 6, 23);
-    label(39, 8, 153, 14, TEXT, LV_TEXT_ALIGN_LEFT, menu_page_title(ui.menu_page));
-    box(12, 27, 216, 1, 0, DIVIDER);
-    lv_obj_t *target = box(202, 2, 32, 25, 4, INK);
+    const int pad = ui.board.corner_inset;
+    logo(11 + pad, 9, pad ? 18 : 21);
+    label(37 + pad, 9, 155 - 2 * pad, 14, TEXT, LV_TEXT_ALIGN_LEFT, menu_page_title(ui.menu_page));
+    box(12, 28, 216, 1, 0, DIVIDER);
+    lv_obj_t *target = box(202 - pad, 3, 32 + pad, 25, 4, INK);
     lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(target, lv_color_hex(SURFACE), LV_STATE_PRESSED);
     lv_obj_add_event_cb(target, menu_navigate_click, LV_EVENT_CLICKED, NULL);
-    label(202, 4, 32, 16, MUTED, LV_TEXT_ALIGN_CENTER,
+    label(202 - pad, 7, 32, 16, MUTED, LV_TEXT_ALIGN_CENTER,
           ui.menu_page == MENU_INDEX ? "X" : "<");
 }
 
@@ -379,22 +383,29 @@ static void button(lp_ui_screen_t screen, bool touch)
     lp_ui_action_t action = lp_ui_action(screen, touch);
     if (!action) return;
     bool pairing = screen == LP_SCREEN_PAIRING;
-    int y = pairing ? 214 : 208;
-    lv_obj_t *target = box(12, y, 216, 64, 10, pairing ? INK : SURFACE);
+    int pad = ui.board.corner_inset / 2;
+    int y = pairing ? 220 : 208;
+    lv_obj_t *target = box(12 + pad, y, 216 - 2 * pad, 60 - pad, 12, pairing ? INK : SURFACE);
     lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(target, click, LV_EVENT_CLICKED, (void *)(uintptr_t)action);
     lv_obj_set_style_bg_color(target, lv_color_hex(DIVIDER), LV_STATE_PRESSED);
-    if (pairing) box(12, 222, 216, 48, 10, SURFACE);
+    if (pairing) box(12 + pad, 222, 216 - 2 * pad, 46, 12, SURFACE);
     const char *title = screen == LP_SCREEN_READY ? copy->pair : copy->actions[action];
-    label(12, pairing ? 236 : 229, 216, 20, TEXT, LV_TEXT_ALIGN_CENTER, title);
+    label(12, pairing ? 233 : 227, 216, 20, TEXT, LV_TEXT_ALIGN_CENTER, title);
 }
 
 /* Rasterize the URI to integer modules with four quiet modules on all sides. */
-static bool qr_code(void)
+static bool qr_code(uint32_t passkey, bool numeric)
 {
     enum { BUFFER = qrcodegen_BUFFER_LEN_FOR_VERSION(QR_VERSION) };
     uint8_t data[BUFFER], scratch[BUFFER];
-    if (!qrcodegen_encodeText(PAIR_URL, scratch, data, qrcodegen_Ecc_HIGH, QR_VERSION,
+    // Numeric Comparison generates its value only after connecting.
+    char uri[sizeof(PAIR_PREFIX) + 7 + 1 + 6];
+    if (strncmp(ui.device, "LP-", 3) != 0 || strlen(ui.device) != 7) return false;
+    if (passkey > 999999u) return false;
+    if (numeric) snprintf(uri, sizeof(uri), "%s%.7s", PAIR_PREFIX, ui.device);
+    else snprintf(uri, sizeof(uri), "%s%.7s#%06" PRIu32, PAIR_PREFIX, ui.device, passkey);
+    if (!qrcodegen_encodeText(uri, scratch, data, qrcodegen_Ecc_HIGH, QR_VERSION,
                               QR_VERSION, qrcodegen_Mask_AUTO, true)) return false;
     const int size = qrcodegen_getSize(data);
     const int module = unit(147) / (size + 2 * QR_MARGIN);
@@ -418,7 +429,7 @@ static bool qr_code(void)
             }
         }
     }
-    lv_obj_set_pos(qr, ui.x_offset + unit(12) - QR_MARGIN * module, ui.y_offset + unit(60));
+    lv_obj_set_pos(qr, ui.x_offset + (numeric ? unit(120) - (int)side / 2 : unit(12) - QR_MARGIN * module), ui.y_offset + unit(numeric ? 54 : 60));
     return true;
 }
 
@@ -483,7 +494,8 @@ static void menu_select(lv_event_t *event)
 static lv_obj_t *menu_button(int y, int height, const char *text, int px,
                              lv_event_cb_t callback, void *user_data)
 {
-    lv_obj_t *target = box(12, y, 216, height, 8, SURFACE);
+    int pad = y + height >= 260 ? ui.board.corner_inset / 2 : 0;
+    lv_obj_t *target = box(12 + pad, y, 216 - 2 * pad, height, 10, SURFACE);
     lv_obj_add_flag(target, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(target, lv_color_hex(DIVIDER), LV_STATE_PRESSED);
     lv_obj_add_event_cb(target, callback, LV_EVENT_CLICKED, user_data);
@@ -873,11 +885,18 @@ static void draw_languages(void)
     lv_roller_set_visible_row_count(roller, 3);
     lv_obj_add_event_cb(roller, preview_language, LV_EVENT_VALUE_CHANGED, prompt);
 
-    lv_obj_t *confirm = box(12, 212, 216, 56, 10, LIME);
+    int pad = ui.board.corner_inset / 2;
+    lv_obj_t *confirm = box(12 + pad, 212, 216 - 2 * pad, 54, 12, LIME);
     lv_obj_add_flag(confirm, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_set_style_bg_color(confirm, lv_color_hex(MINT), LV_STATE_PRESSED);
     lv_obj_add_event_cb(confirm, choose_language, LV_EVENT_CLICKED, roller);
     label(12, 228, 216, 20, INK, LV_TEXT_ALIGN_CENTER, "OK");
+}
+
+static void compare_click(lv_event_t *event)
+{
+    uint32_t reply = (uint32_t)(uintptr_t)lv_event_get_user_data(event);
+    lp_ble_compare(reply >> 1, (reply & 1u) != 0);
 }
 
 static void draw(lp_ui_screen_t screen, const lp_ui_state_t *state)
@@ -905,6 +924,17 @@ static void draw(lp_ui_screen_t screen, const lp_ui_state_t *state)
         return;
     }
     header(screen == LP_SCREEN_INFO && state->pairing.link == LP_LINK_CONNECTED ? MINT : view->color);
+    ui.comparison_token = state->pairing.comparison_token;
+    if (screen == LP_SCREEN_PAIRING && ui.comparison_token) {
+        ui.qr_deadline = state->pairing.deadline_ms;
+        uint32_t reply = ui.comparison_token << 1;
+        label(12, 38, 216, 20, TEXT, LV_TEXT_ALIGN_CENTER, copy->compare);
+        ui.line[0] = label(12, 66, 216, 44, AMBER, LV_TEXT_ALIGN_CENTER, "");
+        ui.line[2] = label(12, 120, 216, 20, MUTED, LV_TEXT_ALIGN_CENTER, "");
+        menu_button(152, 52, copy->no, 20, compare_click, (void *)(uintptr_t)reply);
+        menu_button(212, 52, copy->yes, 20, compare_click, (void *)(uintptr_t)(reply | 1u));
+        return;
+    }
     label(12, screen == LP_SCREEN_PAIRING ? 34 : 43, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, view->heading);
     if (view->caption) label(12, 81, 216, 16, view->color, LV_TEXT_ALIGN_LEFT, view->caption);
     if (view->title) {
@@ -915,8 +945,13 @@ static void draw(lp_ui_screen_t screen, const lp_ui_state_t *state)
     }
     switch (screen) {
         case LP_SCREEN_PAIRING:
-            if (!qr_code()) {
+            ui.qr_deadline = state->pairing.deadline_ms;
+            if (!qr_code(state->pairing.passkey, state->pairing.numeric)) {
                 label(12, 72, 125, 16, MUTED, LV_TEXT_ALIGN_LEFT, copy->select_device);
+            }
+            if (state->pairing.numeric) {
+                ui.line[2] = label(12, 201, 216, 16, MUTED, LV_TEXT_ALIGN_CENTER, "");
+                break;
             }
             label(141, 68, 87, 14, MUTED, LV_TEXT_ALIGN_RIGHT, copy->passcode);
             ui.line[0] = label(147, 85, 81, 44, AMBER, LV_TEXT_ALIGN_RIGHT, "");
@@ -1048,7 +1083,9 @@ static void refresh(lv_timer_t *timer)
         ui.menu_command = MENU_COMMAND_NONE;
         ui.drawn = false;
     }
-    if (!ui.drawn || screen != ui.active) {
+    if (!ui.drawn || screen != ui.active ||
+        (screen == LP_SCREEN_PAIRING && (ui.qr_deadline != state.pairing.deadline_ms ||
+                                        ui.comparison_token != state.pairing.comparison_token))) {
         ui.last_touch_ms = now;
         brighten();
         ui.drawn = true;
@@ -1075,10 +1112,15 @@ static void refresh(lv_timer_t *timer)
     char value[32];
     switch (screen) {
         case LP_SCREEN_PAIRING: {
-            snprintf(value, sizeof(value), "%03" PRIu32, state.pairing.passkey / 1000u);
-            set_line(0, value);
-            snprintf(value, sizeof(value), "%03" PRIu32, state.pairing.passkey % 1000u);
-            set_line(1, value);
+            if (state.pairing.comparison_token) {
+                snprintf(value, sizeof(value), "%06" PRIu32, state.pairing.passkey);
+                set_line(0, value);
+            } else if (!state.pairing.numeric) {
+                snprintf(value, sizeof(value), "%03" PRIu32, state.pairing.passkey / 1000u);
+                set_line(0, value);
+                snprintf(value, sizeof(value), "%03" PRIu32, state.pairing.passkey % 1000u);
+                set_line(1, value);
+            }
             uint32_t seconds = lp_ui_seconds_left(now, state.pairing.deadline_ms);
             snprintf(value, sizeof(value), "00:%02" PRIu32, seconds);
             set_line(2, value);

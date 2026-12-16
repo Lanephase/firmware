@@ -2,6 +2,9 @@
   "id": 6,
   "name": "Português",
   "strings": {
+    "compare": "Mesmo código?",
+    "yes": "Sim",
+    "no": "Não",
     "prompt": "Idioma",
     "firmware": "Firmware",
     "board": "Placa",

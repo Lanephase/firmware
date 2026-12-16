@@ -48,7 +48,7 @@ def profiles(catalog, defaults):
     if touch not in boards:
         raise ValueError("Missing reference board")
     return [{"board": b, "profile": mode} for b in boards for mode in ("development", "open-ota")] + [
-        {"board": touch, "profile": p} for p in ("production", "rx-only")
+        {"board": touch, "profile": p} for p in ("production", "rx-only", "lab")
     ]
 
 

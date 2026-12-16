@@ -9,7 +9,7 @@ import sys
 import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
-PROFILES = {"community": "open-ota", "production": "ota"}
+PROFILES = {"community": "open-ota", "lab": "lab-ota", "production": "ota"}
 PSS = ["-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:32",
        "-sigopt", "rsa_mgf1_md:sha256"]
 # fnox runs outside the checkout. Only this process receives the requested key.
@@ -69,26 +69,30 @@ def self_test():
 def validate_input(profile, board, version, data, settings):
     from build_images import expected_settings
     from release_index import TAG, slot_size
+    if profile == "lab" and board != "waveshare-c5-touch-lcd-169":
+        raise ValueError("Unsupported Lab board")
     if profile not in PROFILES or not TAG.fullmatch("v" + version):
         raise ValueError("Unknown signing profile or unstable version")
-    label = ("open:" if profile == "community" else "") + board
+    label = {"community": "open:", "lab": "lab:", "production": ""}[profile] + board
     descriptor = version + "@" + hashlib.sha256(label.encode()).hexdigest()[:12]
     if (len(data) < 80 or len(data) > slot_size(board) - 4096
             or data[0] != 233 or data[12:14] != b"\x17\0"
             or data[48:80].split(b"\0")[0] != descriptor.encode()
             or data[-4096:-4094] == b"\xe7\x02"):
         raise ValueError("Wrong firmware image, profile, capacity or version")
-    variant = "open-ota" if profile == "community" else "production"
+    variant = {"community": "open-ota", "lab": "lab", "production": "production"}[profile]
     required = set(expected_settings([ROOT/"variants"/(variant+".defaults"),
                                       ROOT/"boards"/(board+".defaults")]))
     required.update({"CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_SECURE_SIGNED_ON_UPDATE=y"})
-    if profile == "community":
+    if profile != "production":
         required.add("# CONFIG_SECURE_FLASH_ENC_ENABLED is not set")
     if not required.issubset(settings):
         raise ValueError("Signing profile does not match the build configuration")
 
 
 def sign_app(args):
+    from build_images import require_release_board
+    require_release_board(args.board)
     build = args.build
     data = (build/"lanephase-firmware.bin").read_bytes()
     validate_input(args.profile, args.board, args.version, data,

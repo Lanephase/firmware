@@ -100,11 +100,11 @@ class BuildScripts(unittest.TestCase):
     def test_shared_build_root_isolates_board_and_variant_configurations(self):
         del self.env['LP_BUILD_DIR']
         self.env['LP_BUILD_ROOT'] = str(self.root / 'build-nix')
-        (self.root / 'variants' / 'lab.defaults').touch()
+        (self.root / 'variants' / 'fixture.defaults').touch()
         profiles = [
             ('xiao-esp32c5', '', 'xiao-esp32c5'),
             ('waveshare-c5-touch-lcd-169', '', 'waveshare-c5-touch-lcd-169'),
-            ('waveshare-c5-touch-lcd-169', 'lab', 'waveshare-c5-touch-lcd-169+lab'),
+            ('waveshare-c5-touch-lcd-169', 'fixture', 'waveshare-c5-touch-lcd-169+fixture'),
         ]
         for board, variant, _ in profiles:
             self.env.update(LP_BOARD=board, LP_VARIANT=variant)
@@ -129,7 +129,7 @@ class BuildScripts(unittest.TestCase):
         self.assertFalse(self.log.exists())
 
     def test_unsigned_ota_inputs_cannot_be_flashed(self):
-        for profile in ("open-ota", "production"):
+        for profile in ("open-ota", "lab", "production"):
             self.env["LP_VARIANT"] = profile
             result = self.run_script("flash.sh", "/dev/ttyACM0")
             self.assertEqual(result.returncode, 2)

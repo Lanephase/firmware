@@ -2,6 +2,9 @@
   "id": 1,
   "name": "English",
   "strings": {
+    "compare": "Same number?",
+    "yes": "Yes",
+    "no": "No",
     "prompt": "Language",
     "firmware": "Firmware",
     "board": "Board",

@@ -2,6 +2,9 @@
   "id": 7,
   "name": "Polski",
   "strings": {
+    "compare": "Ten sam kod?",
+    "yes": "Tak",
+    "no": "Nie",
     "prompt": "Język",
     "firmware": "Firmware",
     "board": "Płytka",

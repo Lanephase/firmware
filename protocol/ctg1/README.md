@@ -9,7 +9,7 @@ delimiter. They are independent of the generator. Update them only for a reviewe
 The public tests require Python 3, Rust and Swift 6, without Apple frameworks.
 The private app tests pin this source by commit and digest and include an older Rust parser.
 
-Profile 0 is development. Since firmware 0.11.0 profile 1 uses software-verified signed OTA with the board hash derived from `open:<board-id>`.
+Profile 0 is development. Since firmware 0.11.0 profile 1 uses software-verified signed OTA with the board hash derived from `open:<board-id>` (Community) or `lab:<board-id>` (Lab).
 Profile 2 requires Secure Boot. Profiles 1 and 2 can advertise OTA. Neither exposes development credentials.
 The layout identifies the OTA and NVS geometry. Pair it with the security profile
 to distinguish production and development partition tables. Slot size describes physical

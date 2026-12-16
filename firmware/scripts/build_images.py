@@ -24,6 +24,16 @@ def image_file_name(firmware, board, version):
     return "-".join(["lanephase-firmware", *parts, board]) + f"-v{version}.bin"
 
 
+def release_boards(catalog):
+    """Missing or nonboolean switches cannot authorize publication."""
+    return {entry["id"] for entry in catalog["boards"] if entry.get("releaseEnabled") is True}
+
+
+def require_release_board(board):
+    if board not in release_boards(json.loads((ROOT / "images.json").read_bytes())):
+        raise ValueError(f"Release disabled for {board}")
+
+
 def plan(catalog, version):
     """Expands the catalog into build jobs and checks it refers only to known boards."""
     boards = {b["id"]: b for b in catalog["boards"]}
@@ -67,26 +77,29 @@ def check_sdkconfig(sdkconfig, files):
         raise SystemExit(f"{sdkconfig} ignored board settings: {missing}")
 
 
-def build(job, out, open_ota=False):
+def build(job, out, open_ota=False, lab=False):
     board, firmware = job["board"]["id"], job["firmware"]["id"]
-    build_dir = ROOT / f"build-release-{firmware}-{board}"
+    job["build_suffix"] = "-lab" if lab else "-open-ota" if open_ota else ""
+    build_dir = ROOT / (f"build-release-{firmware}-{board}" + job["build_suffix"])
     subprocess.run(["rm", "-rf", str(build_dir)], check=True)
     defaults = ["sdkconfig.defaults"] + [str(f.relative_to(ROOT)) for f in fragments(job)]
     extra = []
     if open_ota:
-        defaults.append("variants/open-ota.defaults")
+        defaults.append("variants/lab.defaults" if lab else "variants/open-ota.defaults")
         extra = ["-D", f"LP_OPEN_BOARD={board}"]
+        if lab:
+            extra += ["-D", f"LP_LAB_BOARD={board}"]
     subprocess.run(["idf.py", *extra, "-B", str(build_dir), "-D", "IDF_TARGET=esp32c5",
                     "-D", f"SDKCONFIG={build_dir}/sdkconfig",
                     "-D", f"SDKCONFIG_DEFAULTS={';'.join(defaults)}", "build"],
                    cwd=ROOT, check=True)
     check_sdkconfig(build_dir / "sdkconfig", fragments(job))
-    merge(job, out, build_dir, open_ota)
+    merge(job, out, build_dir, open_ota, lab)
 
 
-def merge(job, out, build_dir, open_ota):
+def merge(job, out, build_dir, open_ota, lab=False):
     if open_ota:
-        check_sdkconfig(build_dir / "sdkconfig", [ROOT / "variants/open-ota.defaults"])
+        check_sdkconfig(build_dir / "sdkconfig", [ROOT / ("variants/lab.defaults" if lab else "variants/open-ota.defaults")])
         actual = set((build_dir / "sdkconfig").read_text().splitlines())
         required = {"CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_LP_AUTO_PAIR_UNOWNED=y",
                     "# CONFIG_SECURE_FLASH_ENC_ENABLED is not set", "CONFIG_SECURE_SIGNED_ON_UPDATE=y"}
@@ -106,7 +119,7 @@ def manifest(catalog, jobs, out, version):
     for job in jobs:
         data = (out / job["file"]).read_bytes()
         board, firmware = job["board"]["id"], job["firmware"]["id"]
-        build_dir = ROOT / f"build-release-{firmware}-{board}"
+        build_dir = ROOT / (f"build-release-{firmware}-{board}" + job.get("build_suffix", ""))
         args = json.loads((build_dir / "flasher_args.json").read_text())
         segments = []
         for offset, path in args["flash_files"].items():
@@ -131,13 +144,23 @@ def manifest(catalog, jobs, out, version):
 
 def main():
     parser = argparse.ArgumentParser()
+    parser.add_argument("--ci-all-boards", action="store_true",
+                        help="Compile unqualified inputs for CI only. Signing and release gates still apply.")
     parser.add_argument("--version", required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--open-ota", action="store_true", help="Build software-verified signed OTA inputs")
+    parser.add_argument("--lab", action="store_true", help="Build signed Lab inputs for the Touch 1.69")
     parser.add_argument("--board", help="Build one catalog board (default: all)")
     args = parser.parse_args()
+    if args.lab and (args.open_ota or args.board != "waveshare-c5-touch-lcd-169"):
+        parser.error("--lab requires the Waveshare touch board and excludes --open-ota")
     catalog = json.loads((ROOT / "images.json").read_text())
     jobs = plan(catalog, args.version)
+    if not args.ci_all_boards:
+        eligible = release_boards(catalog)
+        jobs = [job for job in jobs if job["board"]["id"] in eligible]
+        if not jobs:
+            parser.error("No boards enabled for release")
     args.out.mkdir(parents=True, exist_ok=True)
     if args.board:
         jobs = [job for job in jobs if job["board"]["id"] == args.board]
@@ -146,7 +169,7 @@ def main():
     out = args.out.resolve()
     for job in jobs:
         print(f"Building {job['file']}", flush=True)
-        build(job, out, args.open_ota)
+        build(job, out, args.open_ota or args.lab, args.lab)
     (out / MANIFEST_NAME).write_text(
         json.dumps(manifest(catalog, jobs, out, args.version), indent=2) + "\n")
     print(f"Wrote {len(jobs)} images and {MANIFEST_NAME} to {out}")
