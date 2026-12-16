@@ -18,6 +18,8 @@ def main():
     parser.add_argument("--evidence", type=Path, required=True)
     args = parser.parse_args()
     verify(args.folder, ROOT / "index-public.pem", args.tag)
+    if json.loads((args.folder / INDEX).read_bytes())["schema"] != 3:
+        parser.error("Public releases require LPFW packages")
     require_evidence(args.evidence, args.folder / INDEX)
     gh = ["gh", "release"]
     repo = ["--repo", "Lanephase/firmware"]

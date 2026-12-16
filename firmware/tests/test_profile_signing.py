@@ -20,15 +20,15 @@ class Signing(unittest.TestCase):
     def test_profile_binding(self):
         board = "waveshare-c5-touch-lcd-169"
         for profile in signing.PROFILES:
-            variant = "open-ota" if profile == "community" else "production"
+            variant = {"community": "open-ota", "lab": "lab", "production": "production"}[profile]
             settings = set(build_images.expected_settings([
                 ROOT / "boards" / (board + ".defaults"), ROOT / "variants" / (variant + ".defaults")]))
             settings.update({"CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_SECURE_SIGNED_ON_UPDATE=y"})
-            if profile == "community":
+            if profile != "production":
                 settings.add("# CONFIG_SECURE_FLASH_ENC_ENABLED is not set")
             app = bytearray(4096)
             app[0], app[12] = 233, 23
-            label = ("open:" if profile == "community" else "") + board
+            label = {"community": "open:", "lab": "lab:", "production": ""}[profile] + board
             app[48:66] = b"1.0.0@" + hashlib.sha256(label.encode()).hexdigest()[:12].encode()
             signing.validate_input(profile, board, "1.0.0", app, settings)
             for other in signing.PROFILES:
@@ -62,7 +62,7 @@ class Signing(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as work:
             folder = Path(work)
-            for profile in ("community", "production", "index"):
+            for profile in ("community", "lab", "production", "index"):
                 if profile == "index":
                     name, algorithm = "LANEPHASE_INDEX_ED25519_PEM", ["Ed25519"]
                 else:

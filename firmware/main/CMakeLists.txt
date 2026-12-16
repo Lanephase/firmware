@@ -1,3 +1,32 @@
+if(LP_OFFLINE_TIMELINE)
+    if(LP_HANNOVER_DATA OR LP_OPEN_BOARD OR LP_PRODUCTION_BOARD OR
+       CONFIG_SECURE_BOOT OR CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT OR
+       NOT lp_board STREQUAL "waveshare-c5-touch-lcd-169")
+        message(FATAL_ERROR "Offline regression requires a separate development build")
+    endif()
+    idf_component_register(SRCS "../lab/offline/loop.c"
+        PRIV_REQUIRES esp_driver_usb_serial_jtag PRIV_INCLUDE_DIRS "${LP_OFFLINE_TIMELINE}")
+    return()
+endif()
+
+if(LP_HANNOVER_DATA)
+    if(LP_OPEN_BOARD OR LP_PRODUCTION_BOARD OR CONFIG_SECURE_BOOT OR
+       CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT OR CONFIG_LP_RX_ONLY OR
+       NOT lp_board STREQUAL "waveshare-c5-touch-lcd-169")
+        message(FATAL_ERROR "Simulator requires the standalone development fixture")
+    endif()
+    idf_component_register(SRCS "../lab/simulator.c" "tx_custom.c"
+        PRIV_REQUIRES esp_driver_usb_serial_jtag esp_event esp_timer esp_wifi nvs_flash esp_hw_support
+        INCLUDE_DIRS "." EMBED_FILES "${LP_HANNOVER_DATA}")
+    return()
+endif()
+
+if(LP_LAB_BOARD AND CONFIG_LP_RX_ONLY)
+    message(FATAL_ERROR "Lab configuration disagrees with receiver capabilities")
+elseif((LP_PRODUCTION_BOARD OR LP_OPEN_BOARD) AND NOT LP_LAB_BOARD AND NOT CONFIG_LP_RX_ONLY)
+    message(FATAL_ERROR "Community and Production must be receive-only")
+endif()
+
 if(LP_OPEN_BOARD AND (CONFIG_SECURE_BOOT OR CONFIG_SECURE_FLASH_ENC_ENABLED OR
    NOT CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT OR NOT CONFIG_SECURE_SIGNED_APPS_RSA_SCHEME))
     message(FATAL_ERROR "Open OTA requires software RSA verification without hardware provisioning")
@@ -58,6 +87,9 @@ if(CONFIG_LP_BOARD_WAVESHARE_TOUCH_169)
     target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_touch_169.c)
 endif()
 if(CONFIG_LP_UI)
+    if(NOT CONFIG_LV_TXT_ENC_UTF8)
+        message(FATAL_ERROR "Display catalogs require LVGL UTF-8. Regenerate the board sdkconfig or enable LV_TXT_ENC_UTF8.")
+    endif()
     idf_build_get_property(python PYTHON)
     set(catalog_dir "${CMAKE_CURRENT_BINARY_DIR}/ui_catalog")
     file(GLOB translations CONFIGURE_DEPENDS "ui/locales/*.json")

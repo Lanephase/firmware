@@ -43,10 +43,20 @@ class ImageMatrix(unittest.TestCase):
         with self.assertRaisesRegex(SystemExit, 'Duplicate board IDs'):
             build_images.plan(bad, '1.0.0')
 
-    def test_waveshare_touch_has_a_separate_experimental_image(self):
+    def test_release_switch_requires_explicit_boolean(self):
+        for board in CATALOG["boards"]:
+            self.assertIs(type(board["releaseEnabled"]), bool)
+        fixtures = [{"id": str(i), "releaseEnabled": flag}
+                    for i, flag in enumerate([False, True, 1, "true", None])]
+        fixtures.append({"id": "missing"})
+        self.assertEqual(build_images.release_boards({"boards": fixtures}), {"1"})
+        self.assertEqual(len(build_images.plan(CATALOG, "1.0.0")), len(CATALOG["boards"]))
+
+    def test_waveshare_touch_has_a_separate_image(self):
         job = next(job for job in build_images.plan(CATALOG, '1.0.0')
                    if job['board']['id'] == 'waveshare-c5-touch-lcd-169')
-        self.assertTrue(job['board']['experimental'])
+        self.assertFalse(job['board']['experimental'])
+        self.assertEqual(job['board']['manufacturer'], 'Waveshare')
         self.assertEqual(job['file'], 'lanephase-firmware-waveshare-c5-touch-lcd-169-v1.0.0.bin')
         settings = build_images.expected_settings(build_images.fragments(job))
         self.assertIn('CONFIG_ESPTOOLPY_FLASHSIZE="16MB"', settings)

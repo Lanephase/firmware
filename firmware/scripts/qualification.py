@@ -9,7 +9,8 @@ SCHEMA = ROOT / "protocol/ctg1/schema.json"
 PLATFORMS = ("iPhone", "iPad", "macOS", "visionOS")
 BASE = {"pairing", "reconnect", "capture", "persistence", "interruptedTransfer",
         "compatibility", "legacyReceiver", "incompatibleReceiver", "previousApp"}
-MODES = {"ota": {"signedUpdate", "rollback", "wrongImage"},
+MODES = {"lab-ota": {"signedUpdate", "rollback", "wrongImage", "wrongKey", "unsignedRejected", "crossProfileRejected"},
+         "lab-recovery": {"usbRecovery", "signedInitialApp", "secureBootOff", "labCapability"},"ota": {"signedUpdate", "rollback", "wrongImage"},
          "open-ota": {"signedUpdate", "rollback", "wrongImage", "wrongKey", "unsignedRejected"},
          "open-recovery": {"usbRecovery", "signedInitialApp", "secureBootOff"},
          "recovery": {"usbRecovery", "credentialLifecycle"}}

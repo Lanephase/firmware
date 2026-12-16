@@ -46,6 +46,9 @@ CONFIG_LP_TX_POOL_SIZE=4
 # Production overrides this in variants/production.defaults.
 CONFIG_LP_AUTO_PAIR_UNOWNED=y
 
+# The generated display catalogs are UTF-8, including language names.
+CONFIG_LV_TXT_ENC_UTF8=y
+
 # The embedded UI uses neither the LVGL example suite nor demos.
 # CONFIG_LV_BUILD_EXAMPLES is not set
 # CONFIG_LV_BUILD_DEMOS is not set

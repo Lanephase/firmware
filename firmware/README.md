@@ -197,7 +197,7 @@ overriding `LP_BUILD_DIR`. The board catalog selects the matching OTA layout.
 |---|---|---|---|
 | `xiao-esp32c5` | Seeed XIAO ESP32-C5 | none | tested |
 | `waveshare-c5-zero` | Waveshare ESP32-C5-Zero | 4 MB flash, external antenna on GPIO26, no LED | tested by the PR #37 author |
-| `waveshare-c5-touch-lcd-169` | Waveshare ESP32-C5-Touch-LCD-1.69 | 16 MiB flash, 240 × 280 ST7789V2 display with CST816 touch and Lanephase UI | hardware qualification pending |
+| `waveshare-c5-touch-lcd-169` | Waveshare ESP32-C5-Touch-LCD-1.69 | 16 MiB flash, 240 × 280 ST7789V2 display with CST816 touch and Lanephase UI | reference board for touch UI and BLE pairing |
 | `joyit-sbc-esp32c5` | joy-it SBC-ESP32-C5 | 4 MB flash, no LED (WS2812) | untested |
 | `otm-i5r-r1` | OpenTrafficMap receiver node | no LED (WS2812-type chain) | untested |
 
@@ -216,8 +216,13 @@ provides the hardware specifications and pinout for the display driver.
 
 The Waveshare board profile enables the Lanephase UI. It renders boot,
 enrollment, link status, C-ITS receive rate, device information and update
-status from firmware state. The pairing QR encodes `lanephase://`. The app
-needs a handler for that scheme to open its setup flow.
+status from firmware state. The touch receiver QR contains only the advertised
+ID, for example `lanephase://pair/LP-824E`. The ID selects a device, it does
+not authenticate it. LE Secure Connections generates a six-digit comparison
+value during pairing. Check all digits, including leading zeros, and approve
+on both devices only when they match. The touch response is scoped to the
+current prompt. A timeout, mismatch or disconnect invalidates the prompt.
+Display-only firmware still uses passkey entry. Never log passkey links.
 
 #### Receiver settings
 
@@ -254,7 +259,7 @@ left-to-right text and available Montserrat glyphs. Regional variants share one
 language code.
 
 Development builds open an enrollment window on an unowned startup. The
-Waveshare display shows the six-digit BLE passkey during that window. Touch
+Waveshare shows a QR code and requests confirmation during pairing. Touch
 can open another window on an unowned unit or close an active local window.
 Production retains explicit USB enrollment. Touch cannot change the owner.
 A staged, verified update can be applied with **Neu starten**. Ordinary status
@@ -437,7 +442,7 @@ The firmware emits CTG1 type 6 once per second as a control/diagnostic record. I
 
 This optional local self-test is available on developer builds, including RX-only.
 Production and signed-update profiles exclude the implementation. A bonded owner
-with authenticated passkey pairing and notifications enabled is required for all
+with authenticated pairing and notifications enabled is required for all
 operations except status. Headless Just Works enrollment cannot provision keys.
 Use only trusted development firmware and a controlled Bluetooth environment.
 
@@ -483,3 +488,7 @@ identity with the original Apple device before changing owners. A lost wrapping
 key cannot be recovered from exported JSON. Recovery then requires a controlled
 physical reset of lab storage. Erasing all NVS also removes unrelated settings
 and bonds. No such erase occurs automatically.
+
+### Firmware Manager catalog
+
+Set the boolean `releaseEnabled` on each board in `images.json`. Only explicitly enabled boards with packaged images enter the signed release index. CI can still build disabled boards. The switch takes effect in newly generated releases and does not revoke previous signatures. The catalog supplies manufacturer, product URL, chip, flash capacity, optional display specifications, settings capabilities and localized hints. The generator embeds `artwork/<id>.png` in the index and includes it in the signed package. Refresh the app's offline snapshot with `python3 scripts/release_index.py preview <path-to-app>/App/Resources/FirmwareBoards.json`. Retailer offers remain regional and are served separately.

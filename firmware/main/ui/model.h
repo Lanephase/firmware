@@ -30,6 +30,8 @@ typedef enum {
 
 typedef struct {
     lp_ui_link_t link;
+    bool numeric;
+    uint32_t comparison_token;
     uint32_t passkey;
     uint32_t deadline_ms;
     bool code_visible;

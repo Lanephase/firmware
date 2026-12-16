@@ -18,6 +18,7 @@
 #include "esp_check.h"
 #include "esp_event.h"
 #include "esp_log.h"
+#include "esp_attr.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
 #include "esp_idf_version.h"
@@ -63,7 +64,7 @@ static _Atomic uint32_t usb_partial_drops;
 static _Atomic uint32_t usb_bytes_total;
 static _Atomic uint32_t usb_capture_packets_total;
 typedef struct { size_t len; bool control; uint8_t bytes[ENCODED_MAX]; } usb_slot_t;
-static usb_slot_t usb_slots[USB_SLOTS];
+static EXT_RAM_BSS_ATTR usb_slot_t usb_slots[USB_SLOTS];
 #if !CONFIG_LP_RX_ONLY
 typedef struct {
     const uint8_t *bytes;
@@ -336,7 +337,7 @@ static void reject_pending_ota(void) {
     esp_restart();
 }
 
-int32_t lp_platform_start(void) {
+static esp_err_t start_drivers(void) {
     usb_serial_jtag_driver_config_t usb = { .rx_buffer_size = 1024, .tx_buffer_size = ENCODED_MAX };
     ESP_RETURN_ON_ERROR(usb_serial_jtag_driver_install(&usb), TAG, "USB");
 #if CONFIG_LP_LED_ENABLED
@@ -383,6 +384,15 @@ int32_t lp_platform_start(void) {
     }
     return ESP_OK;
 }
+int32_t lp_platform_start(void) {
+    esp_err_t err = start_drivers();
+    if (err != ESP_OK) {
+        esp_rom_printf("Lanephase startup failed: 0x%x, internal heap: %u bytes free\n",
+                       (unsigned)err, (unsigned)esp_get_free_internal_heap_size());
+    }
+    return err;
+}
+
 void app_main(void) {
     executor_task = xTaskGetCurrentTaskHandle();
     esp_log_level_set("*", ESP_LOG_NONE);

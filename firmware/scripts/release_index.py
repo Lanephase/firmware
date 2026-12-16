@@ -37,20 +37,23 @@ def slot_size(board):
 
 def validate(image, data, version):
     slot = slot_size(image["board"])
-    label = ("open:" if image["mode"] in ("open-ota", "open-recovery") else "") + image["board"]
+    prefix = image["mode"].partition("-")[0]
+    if prefix == "lab" and image["board"] != "waveshare-c5-touch-lcd-169":
+        raise ValueError("Unsupported Lab board")
+    label = (prefix + ":" if prefix in ("open", "lab") else "") + image["board"]
     version += "@" + hashlib.sha256(label.encode()).hexdigest()[:12]
     if (image["chip"] != "esp32c5" or len(data) != image["size"]
             or hashlib.sha256(data).hexdigest() != image["sha256"]):
         raise ValueError("Invalid image digest or target")
-    if image["mode"] in ("ota", "open-ota"):
+    if image["mode"] in ("ota", "open-ota", "lab-ota"):
         if not 8192 <= len(data) <= slot or len(data) % 4096 or data[-4096:-4094] != b"\xe7\x02":
             raise ValueError("Expected signed OTA image")
         # ESP-IDF trusts the first RSA block on an owner-flashable board.
         # espsecure accepts a match in any block, so exclude multi-key inputs here.
-        if image["mode"] == "open-ota" and data[-4096+1216:] != b"\xff" * (4096-1216):
+        if image["mode"] in ("open-ota", "lab-ota") and data[-4096+1216:] != b"\xff" * (4096-1216):
             raise ValueError("Signed-open OTA requires exactly one RSA signature in block zero")
         app = data
-    elif image["mode"] in ("recovery", "open-recovery"):
+    elif image["mode"] in ("recovery", "open-recovery", "lab-recovery"):
         if [s["offset"] for s in image["segments"]] != list(LIMITS):
             raise ValueError("Unexpected flash offsets")
         for segment in image["segments"]:
@@ -71,7 +74,7 @@ def validate(image, data, version):
             if struct.unpack_from("<HBBII", data, 0x8000 + i * 32) != (0x50aa, *row):
                 raise ValueError("Unexpected partition layout")
         app = data[0x20000:]
-        if image["mode"] == "open-recovery":
+        if image["mode"] in ("open-recovery", "lab-recovery"):
             if image["segments"][-1]["size"] != len(app) or app[-4096:-4094] != b"\xe7\x02":
                 raise ValueError("Missing complete signed recovery app")
     else:
@@ -102,6 +105,9 @@ def verify(folder, public, tag):
     subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", public,
                     "-in", folder / INDEX, "-sigfile", folder / SIG], check=True)
     index = json.loads((folder / INDEX).read_bytes())
+    if index.get("schema") == 3:
+        import lpfw
+        return lpfw.verify(folder, public, tag)
     if not TAG.fullmatch(tag) or index["tag"] != tag or index["schema"] != 2 or not index["images"]:
         raise ValueError("Wrong release identity")
     expected = {INDEX, SIG}
@@ -148,6 +154,9 @@ def package(args):
     images = []
     args.out.mkdir(exist_ok=False)
     for board in args.board:
+        if official_index_key(args.public):
+            from build_images import require_release_board
+            require_release_board(board)
         jobs = [i for i in manifest["images"] if i["board"] == board]
         if not jobs:
             raise ValueError("Missing recovery image")

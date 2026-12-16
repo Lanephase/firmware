@@ -2,6 +2,9 @@
   "id": 3,
   "name": "Français",
   "strings": {
+    "compare": "Même code ?",
+    "yes": "Oui",
+    "no": "Non",
     "prompt": "Langue",
     "firmware": "Firmware",
     "board": "Carte",

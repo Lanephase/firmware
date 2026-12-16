@@ -45,5 +45,6 @@ void lp_ble_get_stats(lp_ble_stats_t *out);
  * The window is consumed as soon as the first unknown peer connects, whether
  * pairing succeeds or fails. */
 void lp_ble_begin_enrollment(void);
+void lp_ble_compare(uint32_t token, bool accept);
 void lp_ble_touch_enrollment(bool open);
 bool lp_ble_short_id(char out[8]);

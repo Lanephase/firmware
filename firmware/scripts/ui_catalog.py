@@ -27,7 +27,7 @@ SCREENS = {
     "ROLLBACK": ("RED", "heading title"),
 }
 ACTIONS = "info back pair cancel_pair restart".split()
-LABELS = ("prompt firmware board pair keep_on boot select_device passcode "
+LABELS = ("compare yes no prompt firmware board pair keep_on boot select_device passcode "
           "reception duration rx rate no_radio").split()
 MENU_FIELDS = {
     "menu.title": "menu_title",
@@ -91,6 +91,7 @@ def check_width(tag, key, text, widths):
     limits = {
         "prompt": (24, 216), "boot": (16, 216), "keep_on": (16, 216),
         "firmware": (14, 78), "board": (14, 60), "rx": (14, 78),
+        "compare": (20, 216), "yes": (20, 196), "no": (20, 196),
         "passcode": (14, 87), "select_device": (16, 125),
         "reception": (12, 192), "duration": (12, 192), "no_radio": (20, 192),
         "heading": (24, 216), "title": (16, 192), "body": (14, 192), "caption": (16, 216),

@@ -30,8 +30,7 @@ on a map and lets you inspect the messages behind them. On the Waveshare
 Touch LCD, the receiver also shows pairing and connection status on its own screen.
 
 > [!IMPORTANT]
-> **Experimental firmware.** Hardware qualification is in progress. Do not rely on
-> the displayed positions or signal phases for driving decisions. The default
+> **Safety.** Do not rely on the displayed positions or signal phases for driving decisions. The default
 > development build includes laboratory transmission support. Choose the
 > receive-only profile below for capture work.
 
@@ -118,8 +117,10 @@ environment. Laboratory credentials require authenticated passkey pairing.
 - **Updates.** The [Lanephase Community profile](docs/FIRMWARE_RELEASE_PLAN.md#owner-flashable-boards)
   supports signed updates over BLE and USB after one signed USB installation.
   The [Lanephase Production profile](firmware/PRODUCTION.md) also enforces Secure Boot.
-  Both share one signed release index and use [separate RSA signers](docs/FIRMWARE_RELEASE_PLAN.md#signing-identities).
-  Both support rollback. Development builds cannot install OTA images. Firmware release publication is gated on
+  Lanephase Lab has its own update channel on the Waveshare Touch 1.69.
+  Each board and profile has one signed LPFW package. The three profiles share
+  one signed release index and use [separate RSA signers](docs/FIRMWARE_RELEASE_PLAN.md#signing-identities).
+  All three support rollback. Development builds cannot install OTA images. Firmware release publication is gated on
   [hardware acceptance](docs/FIRMWARE_RELEASE_PLAN.md).
 - **Laboratory use.** The private certificate self-test checks key possession.
   It cannot authorize or sign public C-ITS traffic. See the [ETSI audit](firmware/ETSI-AUDIT.md)

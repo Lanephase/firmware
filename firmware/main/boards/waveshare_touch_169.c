@@ -140,6 +140,7 @@ esp_err_t lp_ui_board_init(lp_ui_display_t *out)
     display = lvgl_port_add_disp(&display_config);
     ESP_GOTO_ON_FALSE(display, ESP_ERR_NO_MEM, fail, TAG, "draw buffer");
     *out = (lp_ui_display_t){
+        .corner_inset = 12,
         .display = display, .touch = attach_touch(bus, display), .board_name = "C5 Touch 1.69",
     };
     if (setup_brightness()) {

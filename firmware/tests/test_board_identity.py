@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 class BoardIdentity(unittest.TestCase):
-    def descriptor(self, *boards, production="", success=True):
+    def descriptor(self, *boards, production="", opened="", lab="", success=True):
         with tempfile.TemporaryDirectory() as work:
             script = Path(work) / "descriptor.cmake"
             script.write_text(
@@ -21,11 +21,23 @@ class BoardIdentity(unittest.TestCase):
             profiles = ["sdkconfig.defaults", *[f"boards/{name}.defaults" for name in boards]]
             result = subprocess.run(
                 ["cmake", f"-DSDKCONFIG_DEFAULTS={';'.join(profiles)}",
-                 f"-DLP_PRODUCTION_BOARD={production}", "-P", str(script)],
+                 f"-DLP_PRODUCTION_BOARD={production}", f"-DLP_OPEN_BOARD={opened}",
+                 f"-DLP_LAB_BOARD={lab}", "-P", str(script)],
                 cwd=ROOT, capture_output=True, text=True,
             )
             self.assertEqual(result.returncode == 0, success, result.stderr)
             return result.stderr.strip().split("IDENTITY=")[-1]
+
+    def test_channels_do_not_share_update_identity(self):
+        board = "waveshare-c5-touch-lcd-169"
+        for prefix, kwargs in [("", {"production": board}), ("open:", {"opened": board}),
+                               ("lab:", {"opened": board, "lab": board})]:
+            value = hashlib.sha256((prefix + board).encode()).hexdigest()[:12]
+            self.assertEqual(self.descriptor(board, **kwargs), "0.7.1@" + value)
+        self.descriptor(board, lab=board, success=False)
+        self.descriptor(board, opened=board, lab=board, production=board, success=False)
+        other = "xiao-esp32c5"
+        self.descriptor(other, opened=other, lab=other, success=False)
 
     def test_hash_matches_each_board(self):
         for profile in (ROOT / "boards").glob("*.defaults"):
