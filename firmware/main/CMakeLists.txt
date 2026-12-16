@@ -46,6 +46,11 @@ idf_component_register(
 )
 
 # The board catalog is shared with the Swift app. Unidentified builds expose no controls.
+set(contract_script "${CMAKE_CURRENT_LIST_DIR}/../scripts/board_contract.py")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${contract_script}")
+execute_process(COMMAND python3 "${contract_script}" header "${lp_board}"
+    "${CMAKE_CURRENT_BINARY_DIR}/lp_controls.h" COMMAND_ERROR_IS_FATAL ANY)
+target_include_directories(${COMPONENT_LIB} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 file(READ "${CMAKE_CURRENT_LIST_DIR}/../images.json" lp_catalog)
 string(JSON lp_count LENGTH "${lp_catalog}" boards)
 math(EXPR lp_last "${lp_count} - 1")

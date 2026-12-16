@@ -82,7 +82,8 @@ def contents(board, tag, profile, files):
             segments.append(dict(offset=offset, size=len(data)))
         add(mode.replace("-ota", "-recovery"), combined, segments)
     return dict(schema=3, packageVersion=1, tag=tag, profile=profile, boards=[board], images=images,
-                minimumAppVersion="0.1.0", protocolMajor=1, capabilities=["receive", "signedOTA"] +
+                minimumAppVersion=board["contract"]["minimumAppVersion"],
+                protocolMajor=board["contract"]["protocolMajor"], capabilities=["receive", "signedOTA"] +
                 (["lab"] if profile == "lab" else []),
                 files={k: dict(size=len(v), sha256=digest(v)) for k, v in files.items()})
 

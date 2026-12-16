@@ -122,6 +122,8 @@ class SettingsTests(unittest.TestCase):
                 (folder / (header + ".h")).touch()
             vectors = "".join(f'unsigned char {name}[]={{' + ','.join(map(str, data)) + '};\n'
                               for name, data in CONTRACT["vectors"].items())
+            subprocess.run(["python3", str(ROOT / "scripts/board_contract.py"), "header",
+                            "waveshare-c5-touch-lcd-169", str(folder / "lp_controls.h")], check=True)
             (folder / "test.c").write_text(vectors + RUNNER)
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                             "-DCONFIG_LP_UI=1", "-DLP_SETTINGS_BOARD=3", "-DLP_SETTINGS_FLAGS=127",
