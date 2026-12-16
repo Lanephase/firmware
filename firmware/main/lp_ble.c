@@ -304,9 +304,9 @@ static void on_touch_cancel(struct ble_npl_event *event)
     }
 }
 
-void lp_ble_touch_enrollment(bool open)
+void lp_ble_local_enrollment(bool open)
 {
-    if (!lp_ble_host_ready() || !lp_ui_has_touch()) return;
+    if (!lp_ble_host_ready() || !lp_ui_has_input()) return;
     ble_npl_eventq_put(nimble_port_get_dflt_eventq(), open ? &touch_open_event : &touch_cancel_event);
 }
 
@@ -882,7 +882,7 @@ esp_err_t lp_ble_init(lp_ble_rx_callback_t callback)
     ble_npl_callout_init(&enrollment_timer, nimble_port_get_dflt_eventq(), on_enrollment_timeout, NULL);
 #if !CONFIG_SECURE_BOOT
     display_passkey = lp_ui_has_display();
-    local_enrollment = display_passkey && lp_ui_has_touch();
+    local_enrollment = display_passkey && lp_ui_has_input();
 #endif
 
     ble_hs_cfg.reset_cb = on_reset;

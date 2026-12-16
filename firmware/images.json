@@ -258,6 +258,80 @@
           ]
         }
       }
+    },
+    {
+      "id": "waveshare-c5-lcd-147",
+      "chip": "ESP32-C5",
+      "manufacturerURL": "https://www.waveshare.com/product/esp32-related/boards-kits/esp32-c5/esp32-c5-lcd-1.47.htm",
+      "hints": {
+        "en": "1.47″ LCD · no touch · 4 MB flash",
+        "de": "1,47″ LCD · ohne Touch · 4 MB Flash",
+        "es": "LCD de 1,47″ sin función táctil · 4 MB flash",
+        "fr": "LCD 1,47″ non tactile · 4 Mo flash",
+        "nl": "1,47″ lcd zonder aanraakbediening · 4 MB flash",
+        "pl": "LCD 1,47″ bez dotyku · 4 MB flash",
+        "pt-PT": "LCD de 1,47″ sem toque · 4 MB flash"
+      },
+      "display": {
+        "width": 172,
+        "height": 320,
+        "inches": 1.47,
+        "touch": false
+      },
+      "releaseEnabled": false,
+      "manufacturer": "Waveshare",
+      "settings": {
+        "version": 1,
+        "code": 6,
+        "flags": 61
+      },
+      "flashMiB": 4,
+      "hintDE": "1,47″ LCD · ohne Touch · 4 MB Flash",
+      "name": "Waveshare ESP32-C5-LCD-1.47",
+      "note": "1.47″ LCD · no touch · 4 MB flash",
+      "experimental": true,
+      "contract": {
+        "version": 1,
+        "protocolMajor": 1,
+        "minimumAppVersion": "0.1.0",
+        "developmentCertificates": false,
+        "profiles": {
+          "community": [
+            "ble",
+            "usb",
+            "recovery"
+          ],
+          "production": [
+            "ble",
+            "usb"
+          ]
+        },
+        "controls": {
+          "brightness": [
+            10,
+            20,
+            30,
+            40,
+            50,
+            60,
+            70,
+            80,
+            90,
+            100
+          ],
+          "dim": [
+            0
+          ],
+          "sleep": [
+            0
+          ],
+          "defaults": {
+            "brightness": 100,
+            "dim": 0,
+            "sleep": 0
+          }
+        }
+      }
     }
   ],
   "firmwares": [
@@ -270,7 +344,8 @@
         "waveshare-c5-zero",
         "waveshare-c5-touch-lcd-169",
         "joyit-sbc-esp32c5",
-        "otm-i5r-r1"
+        "otm-i5r-r1",
+        "waveshare-c5-lcd-147"
       ],
       "sdkconfig": null
     }

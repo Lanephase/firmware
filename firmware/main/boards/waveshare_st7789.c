@@ -15,7 +15,16 @@
 #include "freertos/task.h"
 
 static const char *TAG = "waveshare-ui";
+#if CONFIG_LP_BOARD_WAVESHARE_LCD_147
+// https://github.com/waveshareteam/esp32-c5-lcd-1.47
 enum {
+    WIDTH = 172, HEIGHT = 320, DRAW_ROWS = 8, X_GAP = 34, Y_GAP = 0,
+    LCD_CS = 23, LCD_CLK = 7, LCD_MOSI = 6, LCD_DC = 24, LCD_BL = 10, LCD_RST = 26, KEY = 28, SD_CS = 4,
+};
+static bool key_down(void) { return gpio_get_level(KEY) == 0; }
+#else
+enum {
+    X_GAP = 0, Y_GAP = 20, LCD_RST = GPIO_NUM_NC,
     WIDTH = 240, HEIGHT = 280, DRAW_ROWS = 16,
     LCD_CS = 27, LCD_CLK = 23, LCD_MOSI = 7, LCD_DC = 24, LCD_BL = 26,
     I2C_SDA = 8, I2C_SCL = 9, TOUCH_INT = 5,
@@ -69,6 +78,8 @@ static lv_indev_t *attach_touch(i2c_master_bus_handle_t bus, lv_display_t *displ
     return NULL;
 }
 
+#endif
+
 static void set_brightness(uint8_t percent)
 {
     (void)ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, (uint32_t)percent * 255 / 100);
@@ -90,11 +101,22 @@ static bool setup_brightness(void)
 
 esp_err_t lp_ui_board_init(lp_ui_display_t *out)
 {
+#if CONFIG_LP_BOARD_WAVESHARE_TOUCH_169
     const i2c_master_bus_config_t i2c_config = {
         .i2c_port = I2C_NUM_0, .sda_io_num = I2C_SDA, .scl_io_num = I2C_SCL,
         .clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7,
         .flags.enable_internal_pullup = true,
     };
+#endif
+#if CONFIG_LP_BOARD_WAVESHARE_LCD_147
+    // The microSD slot shares the SPI wires. Leave the card deselected.
+    ESP_RETURN_ON_ERROR(gpio_set_direction(SD_CS, GPIO_MODE_OUTPUT), TAG, "SD CS");
+    ESP_RETURN_ON_ERROR(gpio_set_level(SD_CS, 1), TAG, "SD idle");
+    const gpio_config_t key = {
+        .pin_bit_mask = 1ULL << KEY, .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE,
+    };
+    ESP_RETURN_ON_ERROR(gpio_config(&key), TAG, "BOOT key");
+#endif
     const spi_bus_config_t spi_config = {
         .mosi_io_num = LCD_MOSI, .miso_io_num = GPIO_NUM_NC, .sclk_io_num = LCD_CLK,
         .quadwp_io_num = GPIO_NUM_NC, .quadhd_io_num = GPIO_NUM_NC,
@@ -105,7 +127,7 @@ esp_err_t lp_ui_board_init(lp_ui_display_t *out)
         .lcd_cmd_bits = 8, .lcd_param_bits = 8, .trans_queue_depth = 2,
     };
     const esp_lcd_panel_dev_config_t panel_config = {
-        .reset_gpio_num = GPIO_NUM_NC, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB, .bits_per_pixel = 16,
+        .reset_gpio_num = LCD_RST, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB, .bits_per_pixel = 16,
     };
     esp_err_t ret;
     i2c_master_bus_handle_t bus = NULL;
@@ -116,8 +138,10 @@ esp_err_t lp_ui_board_init(lp_ui_display_t *out)
     const gpio_config_t backlight = { .pin_bit_mask = 1ULL << LCD_BL, .mode = GPIO_MODE_OUTPUT };
     ESP_RETURN_ON_ERROR(gpio_config(&backlight), TAG, "backlight");
     gpio_set_level(LCD_BL, 0);
+#if CONFIG_LP_BOARD_WAVESHARE_TOUCH_169
     ESP_GOTO_ON_ERROR(i2c_new_master_bus(&i2c_config, &bus), fail, TAG, "I2C");
     ESP_GOTO_ON_ERROR(reset_display(bus), fail, TAG, "shared reset");
+#endif
     ESP_GOTO_ON_ERROR(spi_bus_initialize(SPI2_HOST, &spi_config, SPI_DMA_CH_AUTO), fail, TAG, "SPI");
     spi = true;
     ESP_GOTO_ON_ERROR(esp_lcd_new_panel_io_spi(SPI2_HOST, &io_config, &io), fail, TAG, "panel IO");
@@ -125,7 +149,7 @@ esp_err_t lp_ui_board_init(lp_ui_display_t *out)
     ESP_GOTO_ON_ERROR(esp_lcd_panel_reset(panel), fail, TAG, "panel reset");
     ESP_GOTO_ON_ERROR(esp_lcd_panel_init(panel), fail, TAG, "panel init");
     ESP_GOTO_ON_ERROR(esp_lcd_panel_invert_color(panel, true), fail, TAG, "invert");
-    ESP_GOTO_ON_ERROR(esp_lcd_panel_set_gap(panel, 0, 20), fail, TAG, "panel offset");
+    ESP_GOTO_ON_ERROR(esp_lcd_panel_set_gap(panel, X_GAP, Y_GAP), fail, TAG, "panel offset");
     ESP_GOTO_ON_ERROR(esp_lcd_panel_disp_on_off(panel, true), fail, TAG, "panel on");
 
     lvgl_port_cfg_t port_config = ESP_LVGL_PORT_INIT_CONFIG();
@@ -140,8 +164,12 @@ esp_err_t lp_ui_board_init(lp_ui_display_t *out)
     display = lvgl_port_add_disp(&display_config);
     ESP_GOTO_ON_FALSE(display, ESP_ERR_NO_MEM, fail, TAG, "draw buffer");
     *out = (lp_ui_display_t){
-        .corner_inset = 12,
-        .display = display, .touch = attach_touch(bus, display), .board_name = "C5 Touch 1.69",
+        .display = display,
+#if CONFIG_LP_BOARD_WAVESHARE_TOUCH_169
+        .corner_inset = 12, .touch = attach_touch(bus, display), .board_name = "C5 Touch 1.69",
+#else
+        .board_name = "C5 LCD 1.47", .key_down = key_down,
+#endif
     };
     if (setup_brightness()) {
         out->set_brightness = set_brightness;

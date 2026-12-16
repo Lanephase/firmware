@@ -16,7 +16,11 @@ with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
 class ReleaseIndex(unittest.TestCase):
     def test_artwork_is_unique_and_embedded(self):
         boards = release.catalog()
-        self.assertEqual(len(boards), 5)
+        self.assertEqual({b["id"] for b in boards}, {f.stem for f in (ROOT / "boards").glob("*.defaults")})
+        narrow = next(b for b in boards if b["id"] == "waveshare-c5-lcd-147")
+        self.assertEqual(narrow["display"], {"width": 172, "height": 320, "touch": False, "inches": 1.47})
+        self.assertFalse(narrow["releaseEnabled"])
+        self.assertEqual(narrow["flashMiB"], 4)
         self.assertEqual(len({b["png"] for b in boards}), len(boards))
 
     def test_open_identity_and_single_signature(self):

@@ -5,6 +5,11 @@ menu "Lanephase Configuration"
         default n
         select LP_UI
 
+    config LP_BOARD_WAVESHARE_LCD_147
+        bool "Waveshare ESP32-C5-LCD-1.47 display"
+        default n
+        select LP_UI
+
     config LP_UI
         bool
         select LV_CONF_MINIMAL

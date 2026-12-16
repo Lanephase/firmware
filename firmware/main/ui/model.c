@@ -104,3 +104,32 @@ lp_ui_screen_t lp_ui_first_run(lp_ui_screen_t screen, bool needs_language)
                            screen == LP_SCREEN_USB_REQUIRED)) return LP_SCREEN_LANGUAGE;
     return screen;
 }
+
+lp_ui_press_t lp_ui_key_poll(lp_ui_key_t *key, bool down, uint32_t now)
+{
+    if (down) {
+        key->releasing = false;
+        if (key->armed && !key->down) {
+            key->down = true;
+            key->since = now;
+        }
+        return LP_PRESS_NONE;
+    }
+    if (!key->releasing) {
+        key->released = now;
+        key->releasing = true;
+    }
+    if (now - key->released < 40) return LP_PRESS_NONE;
+    key->armed = true;
+    if (!key->down) return LP_PRESS_NONE;
+    key->down = false;
+    const uint32_t held = key->released - key->since;
+    if (held < 40 || held > 5000) return LP_PRESS_NONE;
+    return held >= 1000 ? LP_PRESS_LONG : LP_PRESS_SHORT;
+}
+
+bool lp_ui_key_menu(lp_ui_action_t action, lp_ui_press_t press)
+{
+    return (action == LP_ACTION_INFO && press != LP_PRESS_NONE) ||
+           (action == LP_ACTION_PAIR && press == LP_PRESS_LONG);
+}

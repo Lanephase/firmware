@@ -1,23 +1,11 @@
 if(LP_OFFLINE_TIMELINE)
-    if(LP_HANNOVER_DATA OR LP_OPEN_BOARD OR LP_PRODUCTION_BOARD OR
+    if(LP_OPEN_BOARD OR LP_PRODUCTION_BOARD OR
        CONFIG_SECURE_BOOT OR CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT OR
        NOT lp_board STREQUAL "waveshare-c5-touch-lcd-169")
         message(FATAL_ERROR "Offline regression requires a separate development build")
     endif()
     idf_component_register(SRCS "../lab/offline/loop.c"
         PRIV_REQUIRES esp_driver_usb_serial_jtag PRIV_INCLUDE_DIRS "${LP_OFFLINE_TIMELINE}")
-    return()
-endif()
-
-if(LP_HANNOVER_DATA)
-    if(LP_OPEN_BOARD OR LP_PRODUCTION_BOARD OR CONFIG_SECURE_BOOT OR
-       CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT OR CONFIG_LP_RX_ONLY OR
-       NOT lp_board STREQUAL "waveshare-c5-touch-lcd-169")
-        message(FATAL_ERROR "Simulator requires the standalone development fixture")
-    endif()
-    idf_component_register(SRCS "../lab/simulator.c" "tx_custom.c"
-        PRIV_REQUIRES esp_driver_usb_serial_jtag esp_event esp_timer esp_wifi nvs_flash esp_hw_support
-        INCLUDE_DIRS "." EMBED_FILES "${LP_HANNOVER_DATA}")
     return()
 endif()
 
@@ -88,8 +76,12 @@ if(NOT CONFIG_LP_RX_ONLY)
     target_sources(${COMPONENT_LIB} PRIVATE tx_custom.c)
 endif()
 
-if(CONFIG_LP_BOARD_WAVESHARE_TOUCH_169)
-    target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_touch_169.c)
+if((CONFIG_LP_BOARD_WAVESHARE_LCD_147 AND NOT lp_board STREQUAL "waveshare-c5-lcd-147") OR
+   (lp_board STREQUAL "waveshare-c5-lcd-147" AND NOT CONFIG_LP_BOARD_WAVESHARE_LCD_147))
+    message(FATAL_ERROR "LCD configuration and board profile disagree. Use a fresh build directory.")
+endif()
+if(CONFIG_LP_BOARD_WAVESHARE_TOUCH_169 OR CONFIG_LP_BOARD_WAVESHARE_LCD_147)
+    target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_st7789.c)
 endif()
 if(CONFIG_LP_UI)
     if(NOT CONFIG_LV_TXT_ENC_UTF8)

@@ -33,6 +33,13 @@ class CatalogTests(unittest.TestCase):
         else:
             self.assertEqual(result.returncode, 0, result.stderr)
 
+    def test_compact_roller_rejects_wide_language_name(self):
+        path = self.locales / "de.json"
+        data = json.loads(path.read_text())
+        data["name"] = "W" * 9
+        path.write_text(json.dumps(data))
+        self.compiler(error="exceeds 148px")
+
     def test_new_language_uses_stable_id_independent_of_sort_order(self):
         self.compiler("--new", "af", "--name", "Afrikaans")
         path = self.locales / "af.json"

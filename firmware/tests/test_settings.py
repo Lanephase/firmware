@@ -138,6 +138,11 @@ class SettingsTests(unittest.TestCase):
             self.assertEqual(settings["version"], CONTRACT["version"])
             self.assertTrue(1 <= settings["code"] <= 255)
             defaults = (ROOT / "boards" / (board["id"] + ".defaults")).read_text()
-            self.assertEqual(settings["flags"], 127 if "CONFIG_LP_BOARD_WAVESHARE_TOUCH_169=y" in defaults else 28)
+            flags = 28
+            if "CONFIG_LP_BOARD_WAVESHARE_TOUCH_169=y" in defaults:
+                flags = 127
+            elif "CONFIG_LP_BOARD_WAVESHARE_LCD_147=y" in defaults:
+                flags = 61
+            self.assertEqual(settings["flags"], flags)
         for i, lang in enumerate(CONTRACT["languages"], 1):
             self.assertEqual(json.loads((ROOT / "main/ui/locales" / (lang + ".json")).read_text())["id"], i)

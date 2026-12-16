@@ -16,8 +16,23 @@ pub(super) const COUNT: usize = 6;
 
 const LLC_SNAP_ITS: [u8; 8] = [0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x89, 0x47];
 
-/// Classify only the profiles the read-only app decoder recognizes. Signed
-/// envelopes and all incomplete or unknown frames intentionally map to Other.
+// Match the app's inline signedData profile. Return only the bounded payload,
+// never a trust decision. Encrypted, detached and unknown formats remain Other.
+fn inline_data(bytes: &[u8]) -> Option<&[u8]> {
+    let encoded = bytes.strip_prefix(&[3, 129, 0, 64, 3, 128])?;
+    let (length, rest) = match encoded {
+        [size @ 0..=127, rest @ ..] => (usize::from(*size), rest),
+        [129, size @ 128..=255, rest @ ..] => (usize::from(*size), rest),
+        [130, hi @ 1..=255, lo, rest @ ..] => (usize::from(u16::from_be_bytes([*hi, *lo])), rest),
+        _ => return None,
+    };
+    if rest.len() <= length {
+        return None;
+    }
+    rest.get(..length)
+}
+
+/// Unverified receive statistics only. Never used to authorize a message.
 pub(super) fn classify(frame: &[u8]) -> MessageFamily {
     if frame.len() < 36 || frame[0] & 0x0f != 8 || frame[1] & 0x40 != 0 {
         return MessageFamily::Other;
@@ -31,19 +46,22 @@ pub(super) fn classify(frame: &[u8]) -> MessageFamily {
     let Some(snap_end) = mac_header.checked_add(LLC_SNAP_ITS.len()) else {
         return MessageFamily::Other;
     };
-    if frame.get(mac_header..snap_end) != Some(LLC_SNAP_ITS.as_slice()) {
+    if frame.len() < snap_end + 4
+        || frame.get(mac_header..snap_end) != Some(LLC_SNAP_ITS.as_slice())
+    {
         return MessageFamily::Other;
     }
 
-    let basic = snap_end;
-    if frame.get(basic) != Some(&0x11) {
-        // 0x12 identifies a secured GeoNetworking packet. This counter does
-        // not validate signatures or inspect secured payloads.
-        return MessageFamily::Other;
-    }
-    let Some(common) = basic.checked_add(4) else {
-        return MessageFamily::Other;
+    let payload = &frame[snap_end + 4..];
+    let frame = match frame[snap_end] {
+        0x11 => payload,
+        0x12 => match inline_data(payload) {
+            Some(data) => data,
+            None => return MessageFamily::Other,
+        },
+        _ => return MessageFamily::Other,
     };
+    let common: usize = 0;
     let Some(common_header) = frame.get(common..common.saturating_add(8)) else {
         return MessageFamily::Other;
     };

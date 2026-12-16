@@ -9,6 +9,7 @@ void lp_ui_start(void);
 bool lp_ui_needs_language(void);
 bool lp_ui_has_display(void);
 bool lp_ui_has_touch(void);
+bool lp_ui_has_input(void);
 bool lp_ui_has_backlight(void);
 void lp_ui_pairing_changed(lp_ui_pairing_t state);
 void lp_ui_packets(uint32_t packets_per_second);
@@ -21,6 +22,7 @@ static inline bool lp_ui_needs_language(void) { return false; }
 static inline void lp_ui_start(void) {}
 static inline bool lp_ui_has_display(void) { return false; }
 static inline bool lp_ui_has_backlight(void) { return false; }
+static inline bool lp_ui_has_input(void) { return false; }
 static inline bool lp_ui_has_touch(void) { return false; }
 static inline void lp_ui_pairing_changed(lp_ui_pairing_t state) { (void)state; }
 static inline void lp_ui_packets(uint32_t pps) { (void)pps; }
