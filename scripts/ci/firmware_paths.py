@@ -44,12 +44,18 @@ def profiles(catalog, defaults):
         raise ValueError("Board defaults and catalog disagree")
     if any(not re.fullmatch("[a-z0-9-]+", b) for b in boards):
         raise ValueError("Invalid board ID")
-    touch = "waveshare-c5-touch-lcd-169"
-    if touch not in boards:
-        raise ValueError("Missing reference board")
-    return [{"board": b, "profile": mode} for b in boards for mode in ("development", "open-ota")] + [
-        {"board": touch, "profile": p} for p in ("production", "rx-only", "lab")
-    ]
+    jobs = []
+    for board in catalog["boards"]:
+        channels = board["contract"]["profiles"]
+        modes = ["development"]
+        if "community" in channels:
+            modes.append("open-ota")
+        if "production" in channels and board["releaseEnabled"]:
+            modes.append("production")
+        if "lab" in channels:
+            modes.extend(["rx-only", "lab"])
+        jobs.extend({"board": board["id"], "profile": mode} for mode in modes)
+    return jobs
 
 
 def main(event, base):

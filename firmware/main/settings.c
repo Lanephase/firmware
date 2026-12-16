@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "lp_controls.h"
 #include "sdkconfig.h"
 #include "ui/ui.h"
 #include "esp_system.h"
@@ -11,7 +12,8 @@
 
 // Never serialize the native C struct. NVS and GATT use the same five preference bytes.
 static const char ns[] = "lp-control";
-static lp_settings_t state = { .revision = 1, .brightness = 100, .dim = 30, .automatic = true };
+static lp_settings_t state = { .revision = 1, .brightness = LP_DEFAULT_BRIGHTNESS,
+    .dim = LP_DEFAULT_DIM, .sleep = LP_DEFAULT_SLEEP, .automatic = true };
 static SemaphoreHandle_t lock;
 static esp_timer_handle_t reboot;
 static atomic_uint rate;
@@ -51,9 +53,11 @@ static void encode(uint8_t *out, lp_settings_t v)
 static bool valid(lp_settings_t v)
 {
 #if CONFIG_LP_UI
-    return v.brightness >= 10 && v.brightness <= 100 && v.brightness % 10 == 0 &&
-           (!v.dim || v.dim == 15 || v.dim == 30 || v.dim == 60 || v.dim == 120) &&
-           (!v.sleep || v.sleep == 30 || v.sleep == 60 || v.sleep == 120 || v.sleep == 240) &&
+    static const uint8_t brightness[] = LP_CHOICES_BRIGHTNESS;
+    static const uint8_t dim[] = LP_CHOICES_DIM;
+    static const uint8_t sleep[] = LP_CHOICES_SLEEP;
+    return memchr(brightness, v.brightness, sizeof brightness) &&
+           memchr(dim, v.dim, sizeof dim) && memchr(sleep, v.sleep, sizeof sleep) &&
            lp_language_index(v.language) >= 0;
 #else
     (void)v;

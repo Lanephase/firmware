@@ -2,17 +2,32 @@
 
 The [wire schema and vectors](receiver-settings.json) and each board's
 [settings profile](../firmware/images.json) define the interface. The Apple
-client pins both to a reviewed firmware commit and uses its bundled board
-catalog. A BLE name, board artwork or a firmware download is never a capability
-grant.
+client pins the wire codec and release verification key. The signed board
+catalog supplies the model-specific data. Device capabilities further
+restrict access at runtime.
 
-| Profile code | Receiver | Maximum controls |
-| --- | --- | --- |
-| 1 | Seeed XIAO ESP32-C5 | Common |
-| 2 | Waveshare C5 Zero | Common |
-| 3 | Waveshare C5 Touch LCD 1.69 | Common, display, touch, backlight, idle timers |
-| 4 | joy-it SBC-ESP32C5 | Common |
-| 5 | OpenTrafficMap I5R R1 | Common |
+## Adding a compatible board
+
+1. Assign a unique stable ID and an unused settings code in `firmware/images.json`.
+   Keep the code, flash size, protocol version and existing controls compatible
+   across revisions. Add the defaults, hardware driver when necessary and
+   the 480 × 570 PNG under `firmware/artwork/<id>.png`. Register the ID in
+   the firmware's build list.
+2. Provide the manufacturer, HTTPS product URL, localized hints and optional
+   display dimensions. Set `contract.version`, `protocolMajor` and
+   `minimumAppVersion`. List only supported channels. Community and Lab use
+   BLE and USB updates plus recovery. Production only supports BLE and USB
+   updates. Development certificate handling requires a separate explicit
+   flag and the runtime permission.
+3. For displays, choose sorted unique integer options and defaults for
+   brightness, dimming and sleep. Each timer includes zero. CMake generates
+   `lp_controls.h` from these options. The release builder includes the
+   actual firmware language IDs, tags and native names from the UI catalog.
+4. Keep `releaseEnabled` false until qualified. Enable it before packaging.
+   The signed release index and each matching LPFW manifest contain the
+   same complete board record. The newest stable index supplies automatic
+   discovery. A manual package is scoped to the current installation.
+   Adding a compatible board requires no update to the bundled app snapshot.
 
 Common features include identity, connection, receive telemetry, restart,
 forget pairing and factory reset. Firmware installation still requires CTG1
@@ -49,7 +64,7 @@ delays in seconds, language ID and automatic language selection (0 or 1).
 A delay of zero disables that timer. Sleep takes precedence. The first touch
 after dimming or sleep wakes the backlight without selecting a control.
 
-Language IDs are one-based indices into the schema language list. Zero denotes
+Use each signed language record’s explicit ID, independent of list order. Zero denotes
 an unconfigured receiver. Do not renumber IDs. Automatic mode follows the
 effective Apple app language when the receiver is queried. Portuguese uses
 the Portugal localization. Manual mode persists across reconnection.

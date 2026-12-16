@@ -69,8 +69,8 @@ def self_test():
 def validate_input(profile, board, version, data, settings):
     from build_images import expected_settings
     from release_index import TAG, slot_size
-    if profile == "lab" and board != "waveshare-c5-touch-lcd-169":
-        raise ValueError("Unsupported Lab board")
+    from board_contract import require_profile
+    require_profile(board, profile)
     if profile not in PROFILES or not TAG.fullmatch("v" + version):
         raise ValueError("Unknown signing profile or unstable version")
     label = {"community": "open:", "lab": "lab:", "production": ""}[profile] + board

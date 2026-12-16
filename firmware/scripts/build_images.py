@@ -149,11 +149,11 @@ def main():
     parser.add_argument("--version", required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--open-ota", action="store_true", help="Build software-verified signed OTA inputs")
-    parser.add_argument("--lab", action="store_true", help="Build signed Lab inputs for the Touch 1.69")
+    parser.add_argument("--lab", action="store_true", help="Build signed Lab inputs for an eligible board")
     parser.add_argument("--board", help="Build one catalog board (default: all)")
     args = parser.parse_args()
-    if args.lab and (args.open_ota or args.board != "waveshare-c5-touch-lcd-169"):
-        parser.error("--lab requires the Waveshare touch board and excludes --open-ota")
+    if args.lab and (args.open_ota or not args.board):
+        parser.error("--lab requires one board and excludes --open-ota")
     catalog = json.loads((ROOT / "images.json").read_text())
     jobs = plan(catalog, args.version)
     if not args.ci_all_boards:
@@ -161,6 +161,11 @@ def main():
         jobs = [job for job in jobs if job["board"]["id"] in eligible]
         if not jobs:
             parser.error("No boards enabled for release")
+    if args.open_ota or args.lab:
+        channel = "lab" if args.lab else "community"
+        jobs = [j for j in jobs if channel in j["board"]["contract"]["profiles"]]
+        if not jobs:
+            parser.error("No compatible boards")
     args.out.mkdir(parents=True, exist_ok=True)
     if args.board:
         jobs = [job for job in jobs if job["board"]["id"] == args.board]

@@ -1,3 +1,4 @@
+#include "lp_controls.h"
 #include "ui.h"
 #include "display.h"
 #include "lp_ble.h"
@@ -597,27 +598,16 @@ static void menu_set_display(lv_event_t *event)
     const unsigned setting = (unsigned)encoded / 2u;
     const bool increment = (encoded & 1) != 0;
     lp_settings_t settings = lp_settings_get();
-    if (setting == 0) {
-        int value = settings.brightness;
-        value += increment ? 10 : -10;
-        if (value < 10) value = 100;
-        if (value > 100) value = 10;
-        settings.brightness = (uint8_t)value;
-    } else if (setting == 1) {
-        static const uint8_t values[] = {0, 15, 30, 60, 120};
-        unsigned index = 0;
-        while (index + 1 < sizeof(values) && values[index] != settings.dim) ++index;
-        index = (index + sizeof(values) + (increment ? 1u : sizeof(values) - 1u)) % sizeof(values);
-        settings.dim = values[index];
-    } else {
-        static const uint16_t values[] = {0, 30, 60, 120, 240};
-        unsigned index = 0;
-        while (index + 1 < sizeof(values) / sizeof(values[0]) && values[index] != settings.sleep) ++index;
-        index = (index + (sizeof(values) / sizeof(values[0])) +
-                 (increment ? 1u : sizeof(values) / sizeof(values[0]) - 1u)) %
-                (sizeof(values) / sizeof(values[0]));
-        settings.sleep = values[index];
-    }
+    static const uint8_t brightness[] = LP_CHOICES_BRIGHTNESS;
+    static const uint8_t dim[] = LP_CHOICES_DIM;
+    static const uint8_t sleep[] = LP_CHOICES_SLEEP;
+    uint8_t *fields[] = {&settings.brightness, &settings.dim, &settings.sleep};
+    const uint8_t *choices[] = {brightness, dim, sleep};
+    const unsigned counts[] = {sizeof brightness, sizeof dim, sizeof sleep};
+    if (setting >= 3) return;
+    unsigned count = counts[setting], i = 0;
+    while (i < count && choices[setting][i] != *fields[setting]) ++i;
+    *fields[setting] = choices[setting][(i + (increment ? 1u : count - 1u)) % count];
     if (save_settings(settings)) {
         ui.last_touch_ms = now_ms();
         if (ui.board.set_brightness && !ui.dimmed && !ui.sleeping)

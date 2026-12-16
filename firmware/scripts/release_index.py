@@ -9,6 +9,8 @@ import subprocess
 import struct
 
 import profile_signing
+import board_contract
+import ui_catalog
 
 ROOT = Path(__file__).resolve().parents[1]
 INDEX = "firmware-index.json"
@@ -18,11 +20,15 @@ LIMITS = {0x2000: 0x8000, 0x8000: 0x9000, 0x10000: 0x12000, 0x20000: None}
 
 
 def catalog():
-    boards = json.loads((ROOT / "images.json").read_text())["boards"]
+    boards = board_contract.catalog()
+    languages = [dict(id=data["id"], tag=tag, name=data["name"])
+                 for tag, data in ui_catalog.read_catalog(ui_catalog.UI / "locales")]
     for board in boards:
         png = (ROOT / "artwork" / (board["id"] + ".png")).read_bytes()
         if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > 160000:
             raise ValueError("Invalid board illustration")
+        if board.get("display"):
+            board["contract"]["controls"]["languages"] = languages
         board["png"] = base64.b64encode(png).decode()
     return boards
 
@@ -38,8 +44,8 @@ def slot_size(board):
 def validate(image, data, version):
     slot = slot_size(image["board"])
     prefix = image["mode"].partition("-")[0]
-    if prefix == "lab" and image["board"] != "waveshare-c5-touch-lcd-169":
-        raise ValueError("Unsupported Lab board")
+    if prefix in ("lab", "open") or image["mode"] == "ota":
+        board_contract.require_profile(image["board"], {"open": "community", "lab": "lab"}.get(prefix, "production"))
     label = (prefix + ":" if prefix in ("open", "lab") else "") + image["board"]
     version += "@" + hashlib.sha256(label.encode()).hexdigest()[:12]
     if (image["chip"] != "esp32c5" or len(data) != image["size"]
