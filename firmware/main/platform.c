@@ -2,6 +2,9 @@
  * This file owns driver/RTOS objects and translates C bitfield metadata. */
 #include "sdkconfig.h"
 #include "platform.h"
+#if CONFIG_LP_CCA_PROBE
+#include "lp_cca.h"
+#endif
 #include "ctg1.h"
 #include "ble_ingress.h"
 #include "lp_ble.h"
@@ -47,6 +50,7 @@
 #define ENCODED_MAX (DECODED_MAX + DECODED_MAX / 254 + 2)
 #define USB_SLOTS 4
 #define CONTROL_RESERVE 2
+#define RADIO_QUEUE_CAPACITY 1
 #define LP_EMIT_USB_DROPPED 0x01u
 #define LP_EMIT_BLE_DROPPED 0x02u
 static TaskHandle_t executor_task, usb_reader_task, usb_writer_task;
@@ -70,6 +74,7 @@ typedef struct {
     const uint8_t *bytes;
     size_t len;
     bool seq;
+    bool report;
     bool usb;
     uint32_t epoch;
     int64_t expires_us;
@@ -138,27 +143,53 @@ static bool write_all(const uint8_t *bytes, size_t len) {
     }
     return true;
 }
+#if CONFIG_LP_CCA_PROBE
+/* A separate single-record mailbox keeps the timer out of the capture pool.
+ * A slow host observes sequence gaps instead of delayed measurements. */
+static QueueHandle_t usb_cca;
+void lp_usb_cca_report(const uint8_t record[LP_CCA_RECORD_SIZE]) {
+    if (!usb_serial_jtag_is_connected()) return;
+    (void)xQueueOverwrite(usb_cca, record);
+    xTaskNotifyGive(usb_writer_task);
+}
+#endif
+
 static void usb_write_task(void *arg) {
     (void)arg;
     bool needs_delimiter = true;
     for (;;) {
-        uint8_t slot;
-        if (xQueueReceive(usb_control, &slot, 0) != pdTRUE &&
-            xQueueReceive(usb_capture, &slot, 0) != pdTRUE) {
-            (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-            continue;
+        uint8_t slot = USB_SLOTS;
+        const uint8_t *bytes;
+        size_t len;
+        bool capture = false;
+        (void)xQueueReceive(usb_control, &slot, 0);
+#if CONFIG_LP_CCA_PROBE
+        uint8_t diagnostic[LP_CCA_RECORD_SIZE];
+        if (slot == USB_SLOTS && xQueueReceive(usb_cca, diagnostic, 0) == pdTRUE) {
+            bytes = diagnostic;
+            len = sizeof(diagnostic);
+        } else
+#endif
+        {
+            if (slot == USB_SLOTS && xQueueReceive(usb_capture, &slot, 0) != pdTRUE) {
+                (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
+                continue;
+            }
+            bytes = usb_slots[slot].bytes;
+            len = usb_slots[slot].len;
+            capture = !usb_slots[slot].control;
         }
         if (usb_serial_jtag_is_connected()) {
             const uint8_t zero = 0;
             bool ready = !needs_delimiter || write_all(&zero, 1);
-            bool ok = ready && write_all(usb_slots[slot].bytes, usb_slots[slot].len);
+            bool ok = ready && write_all(bytes, len);
             needs_delimiter = !ok;
             if (ok) {
-                atomic_fetch_add(&usb_bytes_total, (uint32_t)usb_slots[slot].len);
-                if (!usb_slots[slot].control) atomic_fetch_add(&usb_capture_packets_total, 1);
+                atomic_fetch_add(&usb_bytes_total, (uint32_t)len);
+                if (capture) atomic_fetch_add(&usb_capture_packets_total, 1);
             } else atomic_fetch_add(&usb_partial_drops, 1);
         } else needs_delimiter = true;
-        (void)xQueueSend(usb_free, &slot, 0);
+        if (slot != USB_SLOTS) (void)xQueueSend(usb_free, &slot, 0);
     }
 }
 
@@ -192,8 +223,8 @@ void lp_platform_stats(lp_platform_stats_t *out) {
     memset(out, 0, sizeof(*out));
     /* EN 302 663 4.3.2 and TS 102 687 5 require channel measurements.
      * Capture throughput excludes undecodable traffic and energy-only busy
-     * periods. This adapter has no calibrated CCA busy-time counter. Never
-     * derive CBR, DCC admission or a clear channel from these statistics. */
+     * periods. The separate DCC measurement path never derives channel
+     * occupancy or transmission admission from these statistics. */
     out->uptime_ms = (uint32_t)(esp_timer_get_time() / 1000);
     out->usb_bytes_total = atomic_load(&usb_bytes_total);
     out->usb_partial_drops_total = atomic_load(&usb_partial_drops);
@@ -224,6 +255,40 @@ void lp_platform_stats(lp_platform_stats_t *out) {
     if (ble.flags & LP_BLE_STATS_SECURED) out->flags |= 1u << 3;
 }
 
+#ifdef LP_LAB_DCC
+#include "lp_tx_observation.h"
+static portMUX_TYPE report_lock = portMUX_INITIALIZER_UNLOCKED;
+static bool report_registered;
+static lp_tx_observation_t observation;
+
+static void observe_tx(const esp_80211_tx_info_t *info) {
+    if (!info || info->ifidx != WIFI_IF_STA) return;
+    uint8_t code = info->tx_status == WIFI_SEND_SUCCESS ? 2 :
+                   info->tx_status == WIFI_SEND_FAIL ? 3 : 1;
+    int64_t now = esp_timer_get_time();
+    portENTER_CRITICAL(&report_lock);
+    lp_tx_observe(&observation, info->data, info->des_addr, info->src_addr, now, code);
+    portEXIT_CRITICAL(&report_lock);
+}
+
+static void arm_observation(const uint8_t *frame) {
+    portENTER_CRITICAL(&report_lock);
+    lp_tx_arm(&observation, frame, esp_timer_get_time(), report_registered);
+    portEXIT_CRITICAL(&report_lock);
+}
+
+static uint16_t finish_observation(esp_err_t status) {
+    // Wait outside the Wi-Fi lock. A timeout is an unknown observation.
+    for (;;) {
+        portENTER_CRITICAL(&report_lock);
+        uint16_t result = lp_tx_poll(&observation, esp_timer_get_time(), status == ESP_OK);
+        portEXIT_CRITICAL(&report_lock);
+        if (result || status != ESP_OK) return result;
+        vTaskDelay(1);
+    }
+}
+#endif
+
 #if !CONFIG_LP_RX_ONLY
 /* TS 103 900 6.1.3 and TS 103 300-3 6.2/6.4 require the host service
  * to schedule generation and containers. These opaque records contain no
@@ -238,31 +303,53 @@ static void radio_worker(void *arg) {
     radio_job_t job;
     for (;;) {
         if (xQueueReceive(radio_queue, &job, portMAX_DELAY) == pdTRUE) {
+#ifdef LP_LAB_DCC
+            lp_rs_dcc_radio_queue((uint32_t)uxQueueMessagesWaiting(radio_queue), RADIO_QUEUE_CAPACITY);
+#endif
             if (esp_timer_get_time() >= job.expires_us) {
-                lp_rs_tx_done(ESP_ERR_TIMEOUT);
+#ifdef LP_LAB_DCC
+                lp_rs_dcc_tx_result(ESP_ERR_TIMEOUT);
+#endif
+                lp_rs_tx_done(ESP_ERR_TIMEOUT, 0);
                 continue;
             }
             // A queued request must still have a live return path at dispatch.
             if (job.usb ? !usb_serial_jtag_is_connected() : !lp_ble_session_ready(job.epoch)) {
-                lp_rs_tx_done(ESP_ERR_INVALID_STATE);
+                lp_rs_tx_done(ESP_ERR_INVALID_STATE, 0);
                 continue;
             }
+            uint16_t report = 0;
+#ifdef LP_LAB_DCC
+            if (job.report) arm_observation(job.bytes);
+#endif
             esp_err_t status = lp_wifi_80211_tx(WIFI_IF_STA, job.bytes,
                 (int)job.len, job.seq, &rate, WIFI_BAND_5G, WIFI_BW20, job.expires_us);
-            lp_rs_tx_done(status);
+#ifdef LP_LAB_DCC
+            lp_rs_dcc_tx_result(status);
+            if (job.report) report = finish_observation(status);
+#endif
+            lp_rs_tx_done(status, report);
         }
     }
 }
 #endif
 
-void lp_platform_tx(const uint8_t *bytes, size_t len, bool system_sequence, bool usb,
+void lp_platform_tx(const uint8_t *bytes, size_t len, bool system_sequence, bool report, bool usb,
                       uint32_t epoch, int64_t expires_us) {
 #if CONFIG_LP_RX_ONLY
-    (void)bytes; (void)len; (void)system_sequence; (void)usb; (void)epoch; (void)expires_us;
-    lp_rs_tx_done(ESP_ERR_NOT_SUPPORTED);
+    (void)bytes; (void)len; (void)system_sequence; (void)report; (void)usb; (void)epoch; (void)expires_us;
+    lp_rs_tx_done(ESP_ERR_NOT_SUPPORTED, 0);
 #else
-    const radio_job_t job = { bytes, len, system_sequence, usb, epoch, expires_us };
-    if (xQueueSend(radio_queue, &job, 0) != pdTRUE) lp_rs_tx_done(ESP_ERR_NO_MEM);
+    const radio_job_t job = { bytes, len, system_sequence, report, usb, epoch, expires_us };
+    if (xQueueSend(radio_queue, &job, 0) != pdTRUE) lp_rs_tx_done(ESP_ERR_NO_MEM, 0);
+    else {
+#ifdef LP_LAB_DCC
+        /* Record the successful insertion even if the worker runs before this
+         * task resumes, then publish the actual queue depth. */
+        lp_rs_dcc_radio_enqueued();
+        lp_rs_dcc_radio_queue((uint32_t)uxQueueMessagesWaiting(radio_queue), RADIO_QUEUE_CAPACITY);
+#endif
+    }
 #endif
 }
 
@@ -314,6 +401,9 @@ static esp_err_t wifi_start(void) {
     ESP_RETURN_ON_ERROR(esp_wifi_set_storage(WIFI_STORAGE_RAM), TAG, "storage");
     ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "mode");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "start");
+#ifdef LP_LAB_DCC
+    report_registered = esp_wifi_register_80211_tx_cb(observe_tx) == ESP_OK;
+#endif
     ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous_filter(&filter), TAG, "filter");
     ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous_rx_cb(sniffer), TAG, "callback");
     ESP_RETURN_ON_ERROR(esp_wifi_set_promiscuous(true), TAG, "promiscuous");
@@ -354,12 +444,16 @@ static esp_err_t start_drivers(void) {
 #endif
     const esp_timer_create_args_t stats = { .callback = statistics_tick, .name = "lp-stats" };
     ESP_RETURN_ON_ERROR(esp_timer_create(&stats, &stats_timer), TAG, "stats timer");
+#if CONFIG_LP_CCA_PROBE
+    usb_cca = xQueueCreate(1, LP_CCA_RECORD_SIZE);
+    if (!usb_cca) return ESP_ERR_NO_MEM;
+#endif
     usb_free = xQueueCreate(USB_SLOTS, sizeof(uint8_t));
     usb_capture = xQueueCreate(USB_SLOTS, sizeof(uint8_t));
     usb_control = xQueueCreate(USB_SLOTS, sizeof(uint8_t));
     if (!usb_free || !usb_capture || !usb_control) return ESP_ERR_NO_MEM;
 #if !CONFIG_LP_RX_ONLY
-    radio_queue = xQueueCreate(1, sizeof(radio_job_t));
+    radio_queue = xQueueCreate(RADIO_QUEUE_CAPACITY, sizeof(radio_job_t));
     if (!radio_queue) return ESP_ERR_NO_MEM;
 #endif
     for (uint8_t i = 0; i < USB_SLOTS; ++i) (void)xQueueSend(usb_free, &i, 0);
@@ -371,6 +465,9 @@ static esp_err_t start_drivers(void) {
     ESP_RETURN_ON_ERROR(lp_ble_init(ble_rx), TAG, "BLE");
     ESP_RETURN_ON_ERROR(esp_timer_start_periodic(stats_timer, 1000000), TAG, "stats start");
     ESP_RETURN_ON_ERROR(wifi_start(), TAG, "Wi-Fi");
+#if CONFIG_LP_CCA_PROBE
+    ESP_RETURN_ON_ERROR(lp_cca_start(), TAG, "CCA probe");
+#endif
     if (ota_pending_verification()) {
         const int64_t deadline = esp_timer_get_time() + 5000000;
         while (!lp_ble_host_ready() && esp_timer_get_time() < deadline) {

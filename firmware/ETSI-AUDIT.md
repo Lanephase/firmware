@@ -5,6 +5,13 @@ capture and submission bridge. This review establishes neither ITS-station
 conformance nor permission to operate on an ITS channel. No RF, provisioning,
 flash, release or distribution operation was performed.
 
+## Lab changes since the baseline
+
+Version 0.21.0 adds an adaptive congestion-control gate, external USB channel
+measurements, explicit host deferral feedback and an optional C5 counter probe.
+See [counter characterization](CCA.md). The historical findings below describe
+the original baseline. The RF and calibration evidence remains outstanding.
+
 ## Scope and evidence
 
 Baseline: [Lanephase/firmware, a9a9048](https://github.com/Lanephase/firmware/tree/a9a9048cb5181b7ac29128a4eb216a5a00a04b91/firmware).

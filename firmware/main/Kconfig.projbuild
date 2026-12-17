@@ -51,6 +51,30 @@ menu "Lanephase Configuration"
             Reject raw TX requests on both transports and omit the private
             radio TX adapter. BLE, USB, capture and OTA remain available.
 
+    config LP_CCA_PROBE
+        bool "Lab C5 experimental PHY counter probe (USB diagnostics)"
+        depends on !LP_RX_ONLY
+        default n
+        help
+            Probe two raw PHY counters. This does not change the radio's
+            CCA threshold or enable their use for congestion control.
+
+    config LP_CCA_WINDOW
+        int "Experimental PHY measurement window (raw ticks)"
+        depends on LP_CCA_PROBE
+        range 1 134217727
+        default 4000000
+        help
+            Initial test value only. Characterize against a timed reference.
+
+    config LP_CCA_CALIBRATED
+        bool "Use device-specific calibration for on-board DCC measurements"
+        depends on LP_CCA_PROBE
+        default n
+        help
+            Requires measured LP_CCA_PROFILE data. Disables external USB
+            channel load input and falls back to restrictive DCC on error.
+
     config LP_BROADCAST_ONLY
         bool "Capture only broadcast 802.11 frames"
         default y

@@ -302,7 +302,8 @@ every image and writes `firmware-manifest.json` (used by the release script).
 
 ## Lab limits and discovery
 
-See the [ETSI audit](ETSI-AUDIT.md) for missing DCC, trust and RF evidence.
+See the [ETSI audit](ETSI-AUDIT.md) for outstanding trust and RF evidence.
+See [CCA measurement](CCA.md) for the optional experimental counter probe.
 The optional `LP_VARIANT=rx-only` profile omits the private C-ITS TX adapter
 and rejects requests on both transports. Use an isolated build directory and
 verify `CONFIG_LP_RX_ONLY=y`. The setting is independent of Secure Boot.
@@ -317,7 +318,8 @@ The descriptor does not attest physical board identity.
 The bridge limits local TX residence to one second from the first accepted
 fragment, including waits before driver handoff. Stale jobs return
 `ESP_ERR_TIMEOUT`. Active or staged updates and in-flight TX requests are
-mutually exclusive. This local backpressure does not implement DCC.
+mutually exclusive. Lab firmware also caps residence by the remaining
+GeoNetworking lifetime and applies the separate DCC gate described below.
 
 ## Feature parity
 
@@ -337,17 +339,93 @@ mutually exclusive. This local backpressure does not implement DCC.
 | Correlated TX results and echo | Type 3 to the requester only, full echo by default |
 | Configurable LED pulse | GPIO27, active low, 35 ms by default, one-shot hardware timer service |
 
+### Synthetic Workbench streams
+
+The Lanephase app's synthetic stream controller uses the existing CTG1 type 2
+path in the Lab profile. The host supplies complete link/network/facilities
+frames, including every ASN.1 field, source identity and generation timestamp.
+The firmware does not reinterpret Workbench labels, sensor values or Hannover
+scenario state. It accepts supported-size opaque frames regardless of their
+facilities family, subject to the same queue, deadline, connection and profile
+checks as other Lab submissions. No new firmware feature bit or wire revision is
+needed for these host encoders.
+
+The app generates unsigned or privately signed Lab frames with SHB, TSB, GUC,
+GAC and GBC data profiles. Security envelopes and GeoNetworking headers are
+constructed and validated by the app; the firmware transports their complete
+bytes. Lab firmware 0.22.0 also disables the broadcast-only capture filter for
+GeoUnicast test reception. A stale Lab sdkconfig retaining that filter is rejected
+at configure time. Community and Production capture defaults are unchanged.
+This does not add service-specific GeoNetworking routing, signing, channel occupancy measurement
+or access-layer congestion control to the receiver. An accepted submission is
+not evidence of over-air reception. Validate the complete host-to-radio path
+with an independent receiver before relying on RF results.
+
+### Lab DCC sample input
+
+Lab firmware accepts an external channel-busy sample over USB when a calibrated
+on-board CCA source is not selected. CTG1 type `0x40` is a 16-byte header with a
+sequence number (`UInt32` at offset 8) and the busy time in microseconds
+(`UInt32` at offset 12), followed by the normal CRC32, COBS encoding and zero
+delimiter. Busy time covers the preceding 100 ms and must be from 0 through
+100,000 microseconds. The record is ignored over BLE, on non-Lab profiles, and
+when `CONFIG_LP_CCA_CALIBRATED` selects the on-board source.
+
+The host bridge forwards one measured busy-time value per input line. It does
+not estimate CBR from packet captures or create probe readings. Install
+`pyserial`, then pipe the CCA probe's decimal microsecond output to the Lab USB
+device:
+
+```sh
+probe-cbr --window-ms 100 | python3 scripts/dcc_sample_bridge.py /dev/cu.usbmodem1101
+```
+
+The firmware rejects malformed, out-of-order, too-fast and stale samples. Two
+consecutive samples spaced 80 to 120 ms apart are needed for an adaptive update.
+Missing data or a gap selects the restrictive duty fraction `δ = 0.0006`.
+The DCC control value updates every 200 ms using the adaptive algorithm in
+ETSI TS 102 687 V1.2.1 clause 5.4. The gate follows Annex B packet occupancy
+timing and estimates airtime conservatively at 10 MHz and 6 Mbps, including
+FCS, OFDM service and tail bits, symbol padding, and preamble/signalling time.
+
+If the gate is closed, the radio worker returns the normal Type 3 result with
+status `0x0DCC0000 | waitMilliseconds`, where the wait is 1 to 1,000 ms. It
+does not transmit or retain the job for later. The host must treat this as an
+explicit deferral. It may re-evaluate the route, remaining lifetime and live
+inputs after that delay. An unknown submission outcome must never trigger
+an automatic retry. This Lab path depends on
+the quality and freshness of the external measurement source. It is not a
+claim of calibrated CBR measurement or radio compliance.
+
+### Read-only DCC telemetry
+
+Lab builds advertise CTG1 feature bit 6 and accept the version 1.1 type 15
+query. The correlated type 16 response contains the admitted sample state, DCC
+fallback, controller duty, remaining gate delay, estimated airtime, radio queue
+occupancy and since-boot counters. The request is available on USB and BLE and
+does not alter the measurement or transmission state. The original type 6
+statistics record remains unchanged. See the [complete wire contract](../protocol/ctg1/README.md#read-only-lab-dcc-snapshot-contract-11)
+and the [synthetic CTG1 fixture](../protocol/ctg1/vectors.hex).
+
+The DCC response distinguishes missing data from an idle zero-busy window. It
+contains no device identifier. Enabling `CONFIG_LP_CCA_PROBE` also sets a flag
+in the response, but probe records remain separate USB-only type `0x41`
+diagnostics with their existing device-specific data. The response is assembled
+from an atomic snapshot, so a client does not make the radio worker wait on the
+gate mutex to read telemetry.
+
 ### TX request and reply contract (CTG1 v1, little endian)
 
 Type 2 has a 16-byte header. The request ID (u32 at offset 8), packet length
 (u16 at 12) and flags (u16 at 14) precede the packet. Bit 0 selects system
 sequencing. Set bit 1 (0x0002) per request to suppress the successful echo
-since firmware 0.7.0. Other bits are ignored. Clients requesting compact results
+since firmware 0.7.0. Firmware 0.23.0 adds the negotiated bit 2 for compact
+Lab [TX reports](../protocol/ctg1/README.md#lab-unicast-tx-report). Clients requesting compact results
 must also accept full echoes from older receivers. The USB monitor supports
 this option with `--compact`.
 
 Type 3 retains its 20-byte header with ID (u32 at 8), status (i32 at 12),
-original length (u16 at 16) and two reserved zero bytes. Only successful
+original length (u16 at 16) and two bytes at 18–19 reserved for the optional report. Only successful
 legacy results include the packet. Compact and error results occupy 24 bytes
 with CRC, 26 with COBS and terminator, 27 with the BLE resync delimiter.
 Subscribe before writing over BLE. Unsubscribing invalidates the session,
@@ -366,6 +444,18 @@ sequence insertion/FCS generation can modify what goes on air. The new adapter
 propagates HMAC's declared `esp_err_t` return, which the supplied C implementation
 ignored. That private API and its ownership assumptions still require RF bench
 validation against the pinned binary libraries.
+
+### Lab hop receipts
+
+Only the signed Lab board variant exposes TX reports. The radio worker observes
+a bounded completion window after the private HMAC call. The callback runs in
+the Wi-Fi task and copies no driver pointers. A late or unmatched callback
+cannot trigger a retry. The native MAC ACK qualification bit stays clear until
+the tests in [VALIDATION.md](VALIDATION.md#native-hop-observations) pass.
+The firmware performs no automatic retransmission. The application can sign
+a private one-hop receipt after verifying an incoming unicast and submit it
+through the ordinary DCC-controlled radio path. Applications own issuer trust,
+receipt deadlines, alternate routes and duplicate suppression.
 
 ## Efficiency and overload behavior
 

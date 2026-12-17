@@ -1,5 +1,5 @@
 {
-  "magic": "CTG1", "frame": 1, "major": 1, "minor": 0,
+  "magic": "CTG1", "frame": 1, "major": 1, "minor": 1,
   "encoding": "COBS", "byteOrder": "little", "checksum": "CRC32",
   "profiles": {"development":0,"signedOpen":1,"secureBoot":2},
   "compatibility": {
@@ -11,13 +11,32 @@
     "capture": [1,32], "submit": [2,16], "result": [3,20], "enroll": [4,12],
     "enrolled": [5,16], "statistics": [6,112], "update": [7,20], "updated": [8,16],
     "identity": [9,12], "identified": [10,48], "credential": [11,16], "credentials": [12,16],
-    "discover": [13,12], "capabilities": [14,40]
+    "discover": [13,12], "capabilities": [14,40],
+    "dcc_request": [15,16], "dcc_snapshot": [16,92]
   },
-  "features": {"capture":1,"statistics":2,"lab":4,"certificates":8,"ota":16,"display":32},
+  "features": {"capture":1,"statistics":2,"lab":4,"certificates":8,"ota":16,"display":32,"dcc_diagnostics":64,"tx_report":128,"mac_ack":256},
   "fields": {"major":[12,2],"minor":[14,2],"compiled":[16,4],"allowed":[20,4],
              "packet":[24,2],"chunk":[26,2],"slot":[28,4],"layout":[32,4],"profile":[36,1]},
   "credentialLengths":[0,97,32,192,72,32,32,32],
   "maxChunk":1024,
   "errors":{"ok":0,"no_mem":257,"invalid_state":259,"invalid_size":260,"not_supported":262,"timeout":263,"invalid_crc":265},
-  "layouts":{"4":[260,1966080],"8":[264,4063232],"16":[272,8257536]}
+  "layouts":{"4":[260,1966080],"8":[264,4063232],"16":[272,8257536]},
+  "dcc": {
+    "major":1,"minor":1,"snapshotLength":72,"windowUs":100000,
+    "fields": {
+      "major":[12,2],"minor":[14,2],"snapshot_length":[16,2],"status":[18,1],"status_reserved":[19,1],
+      "uptime_ms":[20,4],"source":[24,1],"validity":[25,1],"fallback_reason":[26,1],"last_sample_result":[27,1],
+      "sample_sequence":[28,4],"sample_age_us":[32,4],"window_us":[36,4],"busy_us":[40,4],"filtered_cbr_ppm":[44,4],
+      "controller_duty_ppm":[48,4],"gate_remaining_us":[52,4],"estimated_airtime_us":[56,4],"radio_queue_depth":[60,2],
+      "radio_queue_capacity":[62,2],"radio_queue_high_water":[64,2],"queue_reserved":[66,2],"admissions":[68,4],
+      "deferrals":[72,4],"timeouts":[76,4],"driver_failures":[80,4],"rejected_samples":[84,4],"measurement_flags":[88,4]
+    },
+    "status":{"ok":0,"unsupported_version":1},
+    "source":{"unavailable":0,"external_usb":1,"calibrated_cca":2},
+    "validity":{"unavailable":0,"fresh":1,"stale":2},
+    "fallback":{"none":0,"no_sample":1,"stale":2,"waiting_for_pair":3,"sequence_or_time_gap":4},
+    "sampleResult":{"none":0,"accepted":1,"invalid":2,"stale":3,"out_of_order":4,"too_soon":5},
+    "measurementFlags":{"raw_cca_probe_enabled":1},
+    "sentinels":{"unavailable_u32":4294967295}
+  }
 }

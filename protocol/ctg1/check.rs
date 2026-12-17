@@ -2,6 +2,8 @@
 mod config {
     pub const MAX_PACKET: usize = 2352;
     pub const RX_ONLY: bool = false;
+    pub const LAB_DCC: bool = false;
+    pub const DCC_CCA_CALIBRATED: bool = false;
 }
 #[path = "../../firmware/src/protocol.rs"]
 mod wire;
@@ -11,7 +13,7 @@ fn main() {
     let mut version = [0; 32];
     version[..18].copy_from_slice(b"0.9.0@8af22ec5e464");
     let vectors = include_str!("vectors.hex");
-    assert_eq!(vectors.lines().count(), 14);
+    assert_eq!(vectors.lines().count(), 16);
     for (i, line) in vectors.lines().enumerate() {
         let bytes: Vec<u8> = (0..line.len())
             .step_by(2)
@@ -69,6 +71,37 @@ fn main() {
                     authenticated: true,
                     slot: ctg1::SLOT_16,
                     ..Default::default()
+                },
+            ),
+            (15, Request::DccDiagnostics { id: 42, major: 1, minor: 1 }) => continue,
+            (16, _) => encode_dcc_snapshot(
+                &mut out,
+                42,
+                1,
+                1,
+                DccSnapshot {
+                    uptime_ms: 3000,
+                    source: ctg1::DCC_SOURCE_EXTERNAL_USB as u8,
+                    validity: ctg1::DCC_VALIDITY_FRESH as u8,
+                    fallback_reason: ctg1::DCC_FALLBACK_NONE as u8,
+                    last_sample_result: ctg1::DCC_SAMPLE_RESULT_ACCEPTED as u8,
+                    sample_sequence: 7,
+                    sample_age_us: 1000,
+                    window_us: 100_000,
+                    busy_us: 62_500,
+                    filtered_cbr_ppm: 500_000,
+                    controller_duty_ppm: 600,
+                    gate_remaining_us: 0,
+                    estimated_airtime_us: 184,
+                    radio_queue_depth: 0,
+                    radio_queue_capacity: 1,
+                    radio_queue_high_water: 1,
+                    admissions: 2,
+                    deferrals: 3,
+                    timeouts: 4,
+                    driver_failures: 5,
+                    rejected_samples: 6,
+                    measurement_flags: ctg1::DCC_MEASUREMENT_FLAG_RAW_CCA_PROBE_ENABLED,
                 },
             ),
             _ => panic!("Unexpected record {}", i + 1),

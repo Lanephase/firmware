@@ -8,6 +8,7 @@ import Foundation
       CTG1.enrolledHeader, CTG1.statisticsHeader, CTG1.updateHeader, CTG1.updatedHeader,
       CTG1.identityHeader, CTG1.identifiedHeader, CTG1.credentialHeader, CTG1.credentialsHeader,
       CTG1.discoverHeader, CTG1.capabilitiesHeader,
+      CTG1.dccRequestHeader, CTG1.dccSnapshotHeader,
     ]
     precondition(records.count == headers.count)
     for (index, var line) in records.enumerated() {
@@ -48,6 +49,36 @@ import Foundation
         raw[12] = 1
         raw[20] |= 16
         precondition(ReceiverAccess.decode(raw) == .invalid)
+      }
+      if raw[5] == CTG1.dccRequest {
+        precondition(raw.count == Int(CTG1.dccRequestHeader) + 4)
+        precondition(Array(raw[8..<12]) == [42, 0, 0, 0])
+        precondition(Array(raw[12..<16]) == [1, 0, 1, 0])
+      }
+      if raw[5] == CTG1.dccSnapshot {
+        func littleEndian(_ index: Int, _ count: Int) -> UInt32 {
+          raw[index..<(index + count)].reversed().reduce(0) { ($0 << 8) | UInt32($1) }
+        }
+        precondition(raw.count == Int(CTG1.dccSnapshotHeader) + 4)
+        precondition(littleEndian(8, 4) == 42)
+        precondition(littleEndian(12, 2) == UInt32(CTG1.dccMajor))
+        precondition(littleEndian(14, 2) == UInt32(CTG1.dccMinor))
+        precondition(littleEndian(16, 2) == UInt32(CTG1.dccSnapshotLength))
+        precondition(raw[18] == UInt8(CTG1.dccStatusOk) && raw[19] == 0)
+        precondition(littleEndian(20, 4) == 3000)
+        precondition(Array(raw[24..<28]) == [1, 1, 0, 1])
+        precondition(littleEndian(28, 4) == 7)
+        precondition(littleEndian(32, 4) == 1000)
+        precondition(littleEndian(36, 4) == 100_000)
+        precondition(littleEndian(40, 4) == 62_500)
+        precondition(littleEndian(44, 4) == 500_000)
+        precondition(littleEndian(48, 4) == 600)
+        precondition(littleEndian(60, 2) == 0 && littleEndian(62, 2) == 1)
+        precondition(littleEndian(64, 2) == 1 && littleEndian(66, 2) == 0)
+        precondition(littleEndian(68, 4) == 2 && littleEndian(72, 4) == 3)
+        precondition(littleEndian(76, 4) == 4 && littleEndian(80, 4) == 5)
+        precondition(littleEndian(84, 4) == 6)
+        precondition(littleEndian(88, 4) == CTG1.dccMeasurementFlagRawCcaProbeEnabled)
       }
     }
   }

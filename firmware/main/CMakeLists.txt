@@ -9,6 +9,9 @@ if(LP_OFFLINE_TIMELINE)
     return()
 endif()
 
+if(LP_LAB_BOARD AND CONFIG_LP_BROADCAST_ONLY)
+    message(FATAL_ERROR "Lab GeoNetworking tests require unicast capture. Use a fresh Lab build directory.")
+endif()
 if(LP_LAB_BOARD AND CONFIG_LP_RX_ONLY)
     message(FATAL_ERROR "Lab configuration disagrees with receiver capabilities")
 elseif((LP_PRODUCTION_BOARD OR LP_OPEN_BOARD) AND NOT LP_LAB_BOARD AND NOT CONFIG_LP_RX_ONLY)
@@ -32,6 +35,30 @@ idf_component_register(
     PRIV_REQUIRES efuse mbedtls app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_hw_support
     INCLUDE_DIRS "."
 )
+
+if(LP_LAB_BOARD)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE LP_LAB_DCC=1)
+endif()
+if(CONFIG_LP_CCA_PROBE)
+    if(NOT LP_LAB_BOARD OR CONFIG_LP_RX_ONLY)
+        message(FATAL_ERROR "The C5 counter probe is available only in the Lab profile")
+    endif()
+    idf_build_get_property(lp_idf IDF_PATH)
+    file(SHA256 "${lp_idf}/components/esp_phy/lib/esp32c5/libphy.a" lp_phy_hash)
+    if(NOT lp_phy_hash STREQUAL "dbf33c418c8d408d4005c849d12a1432deea82e2e5e57de3c8ddf914d104fffb")
+        message(FATAL_ERROR "Unverified C5 PHY counter ABI")
+    endif()
+    target_sources(${COMPONENT_LIB} PRIVATE lp_cca.c)
+    if(CONFIG_LP_CCA_CALIBRATED)
+        if(NOT EXISTS "${LP_CCA_PROFILE}")
+            message(FATAL_ERROR "LP_CCA_PROFILE must point to a measured CCA calibration CSV")
+        endif()
+        set(cca_tool "${CMAKE_CURRENT_LIST_DIR}/../scripts/cca_probe.py")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${cca_tool}" "${LP_CCA_PROFILE}")
+        execute_process(COMMAND python3 "${cca_tool}" fit "${LP_CCA_PROFILE}"
+            "${CMAKE_CURRENT_BINARY_DIR}/lp_cca_profile.h" COMMAND_ERROR_IS_FATAL ANY)
+    endif()
+endif()
 
 # The board catalog is shared with the Swift app. Unidentified builds expose no controls.
 set(contract_script "${CMAKE_CURRENT_LIST_DIR}/../scripts/board_contract.py")
@@ -121,7 +148,7 @@ file(GLOB_RECURSE RUST_SOURCES CONFIGURE_DEPENDS "${RUST_ROOT}/src/*.rs")
 add_custom_command(
     OUTPUT "${RUST_ARCHIVE}"
     COMMAND ${CMAKE_COMMAND} -E env "CARGO_TARGET_DIR=${RUST_TARGET_DIR}"
-            "LP_SDKCONFIG=${SDKCONFIG}"
+            "LP_LAB_BOARD=${LP_LAB_BOARD}" "LP_SDKCONFIG=${SDKCONFIG}"
             "EMBASSY_EXECUTOR_TASK_ARENA_SIZE=${TASK_ARENA_BYTES}" ${CARGO} build --locked
             --manifest-path "${RUST_ROOT}/Cargo.toml" --release
             --target "${RUST_TARGET}" --features firmware

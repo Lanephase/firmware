@@ -135,3 +135,18 @@ No XIAO ESP32-C5 was attached. These checks are not claimed as passed:
 The private 802.11p PHY/HMAC entry points are inherited from the original
 implementation. Their structure size assertions and successful final link check
 layout and symbol availability; they do not replace radio validation.
+
+## Native hop observations
+
+Hardware qualification is pending. Keep MAC_ACK_QUALIFIED false. On a
+controlled RF bench, compare independent captures with the callback for the
+exact ESP32-C5 board and IDF build. Check whether private HMAC submissions
+reach the callback, whether sequence control survives, and whether the peer
+actually acknowledges the synthetic destination in promiscuous 11p mode.
+Test physical and synthetic station addresses separately. A configured
+synthetic GN address alone does not configure the hardware ACK filter.
+Verify absent peers, lost reverse ACKs, interference, queued frames, sequence
+wrap, disconnection, late callbacks, DCC deferral and driver rejection.
+Distinguish local driver failure from exhausted MAC retries and measure retry
+airtime before enabling any native delivery classification. If status cannot
+distinguish them, retain raw observation only and use signed Lab receipts.

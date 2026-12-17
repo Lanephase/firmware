@@ -13,9 +13,45 @@ pub const MAX_DECODED: usize = if 32 + MAX_PACKET < 20 + MAX_UPDATE_DATA {
 pub const MAX_ENCODED: usize = MAX_DECODED + MAX_DECODED / 254 + 2;
 pub const TX_SYSTEM_SEQUENCE: u16 = 1;
 pub const TX_COMPACT_RESULT: u16 = 2;
+pub const TX_REPORT: u16 = 4;
+/// This build reports raw driver observations. Qualify the exact board,
+/// synthetic MAC configuration and driver ABI on the bench before enabling.
+pub const MAC_ACK_QUALIFIED: bool = false;
+
+pub fn tx_report(flags: u16, packet: &[u8]) -> bool {
+    flags == (TX_REPORT | TX_COMPACT_RESULT)
+        && packet.len() >= 36
+        && packet[..2] == [8, 0]
+        && packet[4..6] == [2, 0]
+        && packet[10..12] == [2, 0]
+        && packet[4..10] != packet[10..16]
+        && packet[30..34] == [137, 71, 0x12, 0]
+}
+const DCC_SAMPLE_TYPE: u8 = 0x40;
+const DCC_SAMPLE_HEADER: u16 = 16;
 #[path = "ctg1.rs"]
 pub mod ctg1;
 pub use ctg1::{INVALID_CRC, INVALID_SIZE, INVALID_STATE, NOT_SUPPORTED, NO_MEM, OK, TIMEOUT};
+
+/// Basic Header in the Lab app's 24-byte 802.11 data + 8-byte LLC/SNAP format.
+/// Octets are version/next header, reserved, lifetime, remaining hop limit.
+pub fn geonetworking_lifetime_us(packet: &[u8]) -> Option<i64> {
+    const LLC_SNAP_GN: [u8; 8] = [0xaa, 0xaa, 0x03, 0, 0, 0, 0x89, 0x47];
+    const LIFETIME_BASE_US: [u64; 4] = [50_000, 1_000_000, 10_000_000, 100_000_000];
+
+    if packet.len() < 36
+        || packet[0] != 0x08
+        || packet[1] & 3 != 0
+        || packet[24..32] != LLC_SNAP_GN
+        || !matches!(packet[32], 0x11 | 0x12)
+    {
+        return None;
+    }
+    let encoded = packet[34];
+    let multiplier = u64::from(encoded >> 2);
+    let base = usize::from(encoded & 3);
+    Some((multiplier * LIFETIME_BASE_US[base]) as i64)
+}
 
 const fn crc_table() -> [u32; 256] {
     let mut table = [0; 256];
@@ -76,10 +112,31 @@ pub enum Request<'a> {
         value: u32,
         data: &'a [u8],
     },
+    CbrSample {
+        sequence: u32,
+        busy_us: u32,
+    },
+    DccDiagnostics {
+        id: u32,
+        major: u16,
+        minor: u16,
+    },
     Ignore,
 }
 
 pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
+    parse_record_for_profile(
+        decoded,
+        from_usb,
+        crate::config::LAB_DCC && !crate::config::DCC_CCA_CALIBRATED,
+    )
+}
+
+fn parse_record_for_profile(
+    decoded: &[u8],
+    from_usb: bool,
+    external_cbr_enabled: bool,
+) -> Request<'_> {
     let n = decoded.len();
     if n < 12 || &decoded[..4] != b"CTG1" || decoded[4] != ctg1::FRAME {
         return Request::Ignore;
@@ -103,6 +160,33 @@ pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
             Request::Enroll
         } else {
             Request::Ignore
+        };
+    }
+    if decoded[5] == DCC_SAMPLE_TYPE {
+        if !external_cbr_enabled
+            || !from_usb
+            || header != DCC_SAMPLE_HEADER as usize
+            || n != DCC_SAMPLE_HEADER as usize + 4
+        {
+            return Request::Ignore;
+        }
+        let busy_us = u32_at(decoded, 12);
+        if busy_us > 100_000 {
+            return Request::Ignore;
+        }
+        return Request::CbrSample {
+            sequence: u32_at(decoded, 8),
+            busy_us,
+        };
+    }
+    if decoded[5] == ctg1::DCC_REQUEST {
+        if header != ctg1::DCC_REQUEST_HEADER as usize || n != header + 4 {
+            return Request::Ignore;
+        }
+        return Request::DccDiagnostics {
+            id: u32_at(decoded, 8),
+            major: u16_at(decoded, 12),
+            minor: u16_at(decoded, 14),
         };
     }
     if decoded[5] == ctg1::CREDENTIAL {
@@ -159,6 +243,11 @@ pub fn parse_record(decoded: &[u8], from_usb: bool) -> Request<'_> {
     // require a separate security entity and authorized credentials for signed
     // traffic. Neither BLE ownership nor an OTA key conveys ITS permissions.
     if crate::config::RX_ONLY {
+        return reject(NOT_SUPPORTED);
+    }
+    if u16_at(decoded, 14) & TX_REPORT != 0
+        && (!crate::config::LAB_DCC || !tx_report(u16_at(decoded, 14), &decoded[16..16 + len]))
+    {
         return reject(NOT_SUPPORTED);
     }
     Request::Transmit {
@@ -356,6 +445,15 @@ pub fn encode_capabilities(
     if !crate::config::RX_ONLY {
         compiled |= FEATURE_LAB;
     }
+    if crate::config::LAB_DCC && !crate::config::RX_ONLY {
+        compiled |= FEATURE_DCC_DIAGNOSTICS;
+        if facts.profile == PROFILE_SIGNED_OPEN {
+            compiled |= FEATURE_TX_REPORT;
+            if MAC_ACK_QUALIFIED {
+                compiled |= FEATURE_MAC_ACK;
+            }
+        }
+    }
     if facts.display {
         compiled |= FEATURE_DISPLAY;
     }
@@ -376,7 +474,11 @@ pub fn encode_capabilities(
         allowed &= !FEATURE_CERTIFICATES;
     }
     if facts.busy || layout == 0 {
-        allowed &= !(FEATURE_LAB | FEATURE_CERTIFICATES | FEATURE_OTA);
+        allowed &= !(FEATURE_LAB
+            | FEATURE_CERTIFICATES
+            | FEATURE_OTA
+            | FEATURE_TX_REPORT
+            | FEATURE_MAC_ACK);
     }
     let mut bytes = [0u8; CAPABILITIES_HEADER as usize];
     bytes[..8].copy_from_slice(&header(CAPABILITIES, CAPABILITIES_HEADER));
@@ -536,12 +638,38 @@ pub fn encode_tx_result(
     packet: &[u8],
     flags: u16,
 ) -> Result<usize, BufferTooSmall> {
+    encode_tx_report(out, id, status, len, packet, flags, 0)
+}
+
+/// Bytes 18..19 stay zero for legacy requests and rejected submissions.
+/// Low byte: 1 unknown, 2/3 driver success/failure, 4/5 qualified ACK/no ACK.
+/// High byte: elapsed milliseconds (saturating).
+pub fn encode_tx_report(
+    out: &mut [u8],
+    id: u32,
+    status: i32,
+    len: u16,
+    packet: &[u8],
+    flags: u16,
+    observation: u16,
+) -> Result<usize, BufferTooSmall> {
+    let report = if status == OK && crate::config::LAB_DCC && tx_report(flags, packet) {
+        let raw = observation as u8;
+        let kind = match raw {
+            2 | 3 if MAC_ACK_QUALIFIED => raw + 2,
+            2 | 3 => raw,
+            _ => 1,
+        };
+        (observation & 0xff00) | u16::from(kind)
+    } else {
+        0
+    };
     let mut e = Encoder::new(out)?;
     e.bytes(&header(ctg1::RESULT, ctg1::RESULT_HEADER))?;
     e.bytes(&id.to_le_bytes())?;
     e.bytes(&status.to_le_bytes())?;
     e.bytes(&len.to_le_bytes())?;
-    e.bytes(&[0, 0])?;
+    e.bytes(&report.to_le_bytes())?;
     if status == OK {
         if packet.len() != len as usize || packet.len() > MAX_PACKET {
             return Err(BufferTooSmall);
@@ -602,4 +730,169 @@ pub fn encode_statistics(out: &mut [u8], stats: Statistics) -> Result<usize, Buf
     }
     e.bytes(&[stats.ble_tx_phy, stats.ble_rx_phy, 0, 0])?;
     e.finish()
+}
+
+/// A point-in-time Lab DCC snapshot. Missing measurements use the generated
+/// unavailable sentinel, keeping an idle 0 μs window distinct from no sample.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DccSnapshot {
+    pub uptime_ms: u32,
+    pub source: u8,
+    pub validity: u8,
+    pub fallback_reason: u8,
+    pub last_sample_result: u8,
+    pub sample_sequence: u32,
+    pub sample_age_us: u32,
+    pub window_us: u32,
+    pub busy_us: u32,
+    pub filtered_cbr_ppm: u32,
+    pub controller_duty_ppm: u32,
+    pub gate_remaining_us: u32,
+    pub estimated_airtime_us: u32,
+    pub radio_queue_depth: u16,
+    pub radio_queue_capacity: u16,
+    pub radio_queue_high_water: u16,
+    pub admissions: u32,
+    pub deferrals: u32,
+    pub timeouts: u32,
+    pub driver_failures: u32,
+    pub rejected_samples: u32,
+    pub measurement_flags: u32,
+}
+
+impl DccSnapshot {
+    pub const fn unavailable() -> Self {
+        Self {
+            uptime_ms: 0,
+            source: ctg1::DCC_SOURCE_UNAVAILABLE as u8,
+            validity: ctg1::DCC_VALIDITY_UNAVAILABLE as u8,
+            fallback_reason: ctg1::DCC_FALLBACK_NO_SAMPLE as u8,
+            last_sample_result: ctg1::DCC_SAMPLE_RESULT_NONE as u8,
+            sample_sequence: ctg1::DCC_SENTINEL_UNAVAILABLE_U32,
+            sample_age_us: ctg1::DCC_SENTINEL_UNAVAILABLE_U32,
+            window_us: ctg1::DCC_WINDOW_US,
+            busy_us: ctg1::DCC_SENTINEL_UNAVAILABLE_U32,
+            filtered_cbr_ppm: ctg1::DCC_SENTINEL_UNAVAILABLE_U32,
+            controller_duty_ppm: 0,
+            gate_remaining_us: 0,
+            estimated_airtime_us: 0,
+            radio_queue_depth: 0,
+            radio_queue_capacity: 0,
+            radio_queue_high_water: 0,
+            admissions: 0,
+            deferrals: 0,
+            timeouts: 0,
+            driver_failures: 0,
+            rejected_samples: 0,
+            measurement_flags: 0,
+        }
+    }
+}
+
+/// Encode a same-transport CTG1 DCC response. This request is a pure read and
+/// carries its own fixed-size, versioned snapshot contract.
+pub fn encode_dcc_snapshot(
+    out: &mut [u8],
+    id: u32,
+    requested_major: u16,
+    requested_minor: u16,
+    snapshot: DccSnapshot,
+) -> Result<usize, BufferTooSmall> {
+    let supported = requested_major == ctg1::DCC_MAJOR && requested_minor == ctg1::DCC_MINOR;
+    let snapshot = if supported {
+        snapshot
+    } else {
+        DccSnapshot::unavailable()
+    };
+    let status = if supported {
+        ctg1::DCC_STATUS_OK as u8
+    } else {
+        ctg1::DCC_STATUS_UNSUPPORTED_VERSION as u8
+    };
+    let mut e = Encoder::new(out)?;
+    e.bytes(&header(ctg1::DCC_SNAPSHOT, ctg1::DCC_SNAPSHOT_HEADER))?;
+    e.bytes(&id.to_le_bytes())?;
+    e.bytes(&ctg1::DCC_MAJOR.to_le_bytes())?;
+    e.bytes(&ctg1::DCC_MINOR.to_le_bytes())?;
+    e.bytes(&ctg1::DCC_SNAPSHOT_LENGTH.to_le_bytes())?;
+    e.bytes(&[status, 0])?;
+    e.bytes(&snapshot.uptime_ms.to_le_bytes())?;
+    e.bytes(&[
+        snapshot.source,
+        snapshot.validity,
+        snapshot.fallback_reason,
+        snapshot.last_sample_result,
+    ])?;
+    e.bytes(&snapshot.sample_sequence.to_le_bytes())?;
+    e.bytes(&snapshot.sample_age_us.to_le_bytes())?;
+    e.bytes(&snapshot.window_us.to_le_bytes())?;
+    e.bytes(&snapshot.busy_us.to_le_bytes())?;
+    e.bytes(&snapshot.filtered_cbr_ppm.to_le_bytes())?;
+    e.bytes(&snapshot.controller_duty_ppm.to_le_bytes())?;
+    e.bytes(&snapshot.gate_remaining_us.to_le_bytes())?;
+    e.bytes(&snapshot.estimated_airtime_us.to_le_bytes())?;
+    e.bytes(&snapshot.radio_queue_depth.to_le_bytes())?;
+    e.bytes(&snapshot.radio_queue_capacity.to_le_bytes())?;
+    e.bytes(&snapshot.radio_queue_high_water.to_le_bytes())?;
+    e.bytes(&0u16.to_le_bytes())?;
+    e.bytes(&snapshot.admissions.to_le_bytes())?;
+    e.bytes(&snapshot.deferrals.to_le_bytes())?;
+    e.bytes(&snapshot.timeouts.to_le_bytes())?;
+    e.bytes(&snapshot.driver_failures.to_le_bytes())?;
+    e.bytes(&snapshot.rejected_samples.to_le_bytes())?;
+    e.bytes(&snapshot.measurement_flags.to_le_bytes())?;
+    e.finish()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cbr_record(sequence: u32, busy_us: u32) -> Vec<u8> {
+        let mut bytes = Vec::from(header(DCC_SAMPLE_TYPE, DCC_SAMPLE_HEADER));
+        bytes.extend_from_slice(&sequence.to_le_bytes());
+        bytes.extend_from_slice(&busy_us.to_le_bytes());
+        bytes.extend_from_slice(&crc32(&bytes).to_le_bytes());
+        bytes
+    }
+
+    #[test]
+    fn external_cbr_requires_lab_usb_and_a_bounded_window() {
+        let bytes = cbr_record(7, 62_500);
+        assert_eq!(
+            parse_record_for_profile(&bytes, true, true),
+            Request::CbrSample {
+                sequence: 7,
+                busy_us: 62_500,
+            }
+        );
+        assert_eq!(
+            parse_record_for_profile(&bytes, false, true),
+            Request::Ignore
+        );
+        assert_eq!(
+            parse_record_for_profile(&bytes, true, false),
+            Request::Ignore
+        );
+
+        assert_eq!(
+            parse_record_for_profile(&cbr_record(8, 100_001), true, true),
+            Request::Ignore
+        );
+        let mut malformed = cbr_record(9, 1);
+        malformed[6] = 15;
+        let checksum = crc32(&malformed[..malformed.len() - 4]);
+        let end = malformed.len();
+        malformed[end - 4..].copy_from_slice(&checksum.to_le_bytes());
+        assert_eq!(
+            parse_record_for_profile(&malformed, true, true),
+            Request::Ignore
+        );
+        let mut bad_crc = cbr_record(10, 1);
+        bad_crc[12] ^= 1;
+        assert_eq!(
+            parse_record_for_profile(&bad_crc, true, true),
+            Request::Ignore
+        );
+    }
 }

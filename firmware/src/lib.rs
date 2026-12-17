@@ -4,6 +4,7 @@
 pub mod config {
     include!(concat!(env!("OUT_DIR"), "/config.rs"));
 }
+pub mod dcc;
 pub mod pool;
 pub mod protocol;
 
