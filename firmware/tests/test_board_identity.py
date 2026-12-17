@@ -39,6 +39,20 @@ class BoardIdentity(unittest.TestCase):
         other = "xiao-esp32c5"
         self.descriptor(other, opened=other, lab=other, success=False)
 
+    def test_lab_rejects_stale_broadcast_only_capture(self):
+        with tempfile.TemporaryDirectory() as work:
+            script = Path(work) / "lab-capture.cmake"
+            script.write_text(
+                'set(LP_LAB_BOARD "waveshare-c5-touch-lcd-169")\n'
+                'set(CONFIG_LP_BROADCAST_ONLY ON)\n'
+                'include(main/CMakeLists.txt)\n'
+            )
+            result = subprocess.run(
+                ["cmake", "-P", str(script)], cwd=ROOT, capture_output=True, text=True,
+            )
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Lab GeoNetworking tests require unicast capture", result.stderr)
+
     def test_hash_matches_each_board(self):
         for profile in (ROOT / "boards").glob("*.defaults"):
             name = profile.stem

@@ -89,6 +89,9 @@ extern void *g_wifi_global_lock;
 extern void *ic_ebuf_alloc(const void *buffer, uint32_t type, uint32_t len);
 extern void *ic_get_default_sched(void);
 extern esp_err_t ieee80211_post_hmac_tx(void *eb);
+#ifdef LP_LAB_DCC
+extern uint32_t lp_rs_dcc_gate(uint32_t packet_len, int64_t now_us);
+#endif
 
 esp_err_t lp_wifi_80211_tx(
     wifi_interface_t ifx,
@@ -113,6 +116,16 @@ esp_err_t lp_wifi_80211_tx(
         g_osi_funcs_p->_mutex_unlock(g_wifi_global_lock);
         return ESP_ERR_TIMEOUT;
     }
+#ifdef LP_LAB_DCC
+    /* Check DCC at the final handoff point under the same driver lock. A
+     * deferral returns through the existing result path without allocating or
+     * submitting a radio buffer. */
+    uint32_t dcc_status = lp_rs_dcc_gate((uint32_t)len, esp_timer_get_time());
+    if (dcc_status != 0) {
+        g_osi_funcs_p->_mutex_unlock(g_wifi_global_lock);
+        return (esp_err_t)dcc_status;
+    }
+#endif
     lp_ebuf_t *eb = (lp_ebuf_t *)ic_ebuf_alloc(buffer, 1, (uint32_t)len);
     if (eb == NULL) {
         result = ESP_ERR_NO_MEM;

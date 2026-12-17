@@ -269,3 +269,54 @@ fn message_family_counts_cover_accepted_captures_only() {
     }
     assert!(!RX_POOL.has_leases());
 }
+
+#[test]
+fn unicast_capture_obeys_selected_profile() {
+    let _guard = SERIAL.lock().unwrap();
+    let mut frame = its_frame(2001, 2, 2, 0x11);
+    frame[4..10].copy_from_slice(&[2, 0, 0, 0, 0, 1]);
+    let before = LP_CAPTURE_PACKETS.load(Ordering::Relaxed);
+    unsafe { lp_rs_capture(frame.as_ptr(), frame.len(), 1, -65, 0, 0) };
+    assert_eq!(
+        LP_CAPTURE_PACKETS.load(Ordering::Relaxed) - before,
+        u32::from(!config::BROADCAST_ONLY)
+    );
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut captures = pin!(__captures_task());
+    assert!(captures.as_mut().poll(&mut cx).is_pending());
+    assert!(!RX_POOL.has_leases());
+}
+
+#[test]
+fn dcc_diagnostics_query_replies_without_changing_gate_or_queueing_tx() {
+    let _guard = SERIAL.lock().unwrap();
+    if !config::LAB_DCC || config::RX_ONLY {
+        return;
+    }
+
+    let mut request = b"CTG1\x01\x0f\x10\x00".to_vec();
+    request.extend(42u32.to_le_bytes());
+    request.extend(wire::ctg1::DCC_MAJOR.to_le_bytes());
+    request.extend(wire::ctg1::DCC_MINOR.to_le_bytes());
+    let request = record(&request);
+    let before_gate = DCC_STATE.lock(|state| state.borrow().snapshot());
+    let before_snapshot = dcc_telemetry::snapshot(100);
+    let replies = routing_tests::USB_CALLS.load(Ordering::Relaxed);
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut input = pin!(__input_task(true));
+
+    assert!(unsafe { lp_rs_input(request.as_ptr(), request.len(), true, 0) });
+    assert!(input.as_mut().poll(&mut cx).is_pending());
+
+    assert_eq!(
+        routing_tests::USB_CALLS.load(Ordering::Relaxed),
+        replies + 1
+    );
+    assert_eq!(
+        DCC_STATE.lock(|state| state.borrow().snapshot()),
+        before_gate
+    );
+    assert_eq!(dcc_telemetry::snapshot(100), before_snapshot);
+    assert!(!TX_POOL.has_leases());
+    assert!(!USB_INPUT.has_leases());
+}

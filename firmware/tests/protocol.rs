@@ -62,8 +62,169 @@ fn decode(bytes: &[u8]) -> Vec<u8> {
     records.remove(0)
 }
 #[test]
+fn raw_completion_never_implies_link_delivery() {
+    let lab = lanephase_firmware::config::LAB_DCC && !lanephase_firmware::config::RX_ONLY;
+    let mut packet = [0u8; 100];
+    packet[0] = 8;
+    packet[4] = 2;
+    packet[9] = 42;
+    packet[10] = 2;
+    packet[15] = 43;
+    packet[30..34].copy_from_slice(&[137, 71, 0x12, 0]);
+    let flags = TX_REPORT | TX_COMPACT_RESULT;
+    let mut request = tx_raw(42, &packet);
+    request[14..16].copy_from_slice(&flags.to_le_bytes());
+    assert_eq!(
+        matches!(
+            parse_record(&decode(&frame(request)), false),
+            Request::Transmit { flags: 6, .. }
+        ),
+        lab
+    );
+    assert!(!tx_report(flags | TX_SYSTEM_SEQUENCE, &packet));
+    assert!(!tx_report(flags, &packet[..35]));
+    for (status, flags, raw, expected) in [
+        (OK, flags, 0, 1),
+        (OK, flags, 0x0a02, 0x0a02),
+        (OK, flags, 0x0a03, 0x0a03),
+        (OK, flags, 4, 1),
+        (OK, 3, 2, 0),
+        (TIMEOUT, flags, 3, 0),
+        (0x0DCC_0001, flags, 2, 0),
+    ] {
+        let mut out = [0u8; 64];
+        let n = encode_tx_report(&mut out, 42, status, 100, &packet, flags, raw).unwrap();
+        let data = decode(&out[..n]);
+        assert_eq!(data.len(), 24);
+        assert_eq!(
+            u16::from_le_bytes([data[18], data[19]]),
+            if lab { expected } else { 0 }
+        );
+        assert_eq!(
+            u32::from_le_bytes(data[20..24].try_into().unwrap()),
+            bitwise_crc(&data[..20])
+        );
+    }
+    packet[4..10].fill(0xff);
+    assert!(!tx_report(flags, &packet));
+}
+
+#[test]
 fn standard_crc_vector() {
     assert_eq!(crc32(b"123456789"), 0xcbf43926);
+}
+
+#[test]
+fn dcc_diagnostics_request_is_versioned_correlated_and_strict() {
+    let mut request = b"CTG1\x01\x0f\x10\x00".to_vec();
+    request.extend(0x12345678u32.to_le_bytes());
+    request.extend(ctg1::DCC_MAJOR.to_le_bytes());
+    request.extend(ctg1::DCC_MINOR.to_le_bytes());
+    let decoded = decode(&frame(request.clone()));
+    assert_eq!(
+        parse_record(&decoded, true),
+        Request::DccDiagnostics {
+            id: 0x12345678,
+            major: 1,
+            minor: 1,
+        }
+    );
+    assert_eq!(parse_record(&decoded, false), parse_record(&decoded, true));
+
+    let mut bad_crc = decoded.clone();
+    bad_crc[12] ^= 1;
+    assert_eq!(parse_record(&bad_crc, true), Request::Ignore);
+    for (header_len, payload) in [(15u16, &request[8..]), (16, &request[8..request.len() - 1])] {
+        let mut malformed = b"CTG1\x01\x0f".to_vec();
+        malformed.extend(header_len.to_le_bytes());
+        malformed.extend(payload);
+        assert_eq!(
+            parse_record(&decode(&frame(malformed)), true),
+            Request::Ignore
+        );
+    }
+    let mut future = request;
+    future[14..16].copy_from_slice(&2u16.to_le_bytes());
+    assert!(matches!(
+        parse_record(&decode(&frame(future)), true),
+        Request::DccDiagnostics {
+            major: 1,
+            minor: 2,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn dcc_snapshot_is_complete_versioned_and_keeps_missing_distinct_from_idle() {
+    let snapshot = DccSnapshot {
+        uptime_ms: 3000,
+        source: ctg1::DCC_SOURCE_EXTERNAL_USB as u8,
+        validity: ctg1::DCC_VALIDITY_FRESH as u8,
+        fallback_reason: ctg1::DCC_FALLBACK_NONE as u8,
+        last_sample_result: ctg1::DCC_SAMPLE_RESULT_ACCEPTED as u8,
+        sample_sequence: 7,
+        sample_age_us: 1000,
+        window_us: 100_000,
+        busy_us: 62_500,
+        filtered_cbr_ppm: 500_000,
+        controller_duty_ppm: 600,
+        gate_remaining_us: 0,
+        estimated_airtime_us: 184,
+        radio_queue_depth: 0,
+        radio_queue_capacity: 1,
+        radio_queue_high_water: 1,
+        admissions: 2,
+        deferrals: 3,
+        timeouts: 4,
+        driver_failures: 5,
+        rejected_samples: 6,
+        measurement_flags: ctg1::DCC_MEASUREMENT_FLAG_RAW_CCA_PROBE_ENABLED,
+    };
+    let mut out = [0; MAX_ENCODED];
+    let n = encode_dcc_snapshot(&mut out, 0x12345678, 1, 1, snapshot).unwrap();
+    let raw = decode(&out[..n]);
+    assert_eq!(raw.len(), usize::from(ctg1::DCC_SNAPSHOT_HEADER) + 4);
+    assert_eq!(&raw[..8], b"CTG1\x01\x10\x5c\x00");
+    assert_eq!(&raw[8..12], &0x12345678u32.to_le_bytes());
+    assert_eq!(&raw[12..20], &[1, 0, 1, 0, 72, 0, 0, 0]);
+    assert_eq!(&raw[20..24], &3000u32.to_le_bytes());
+    assert_eq!(&raw[24..28], &[1, 1, 0, 1]);
+    assert_eq!(&raw[28..32], &7u32.to_le_bytes());
+    assert_eq!(
+        &raw[32..44],
+        &[1000u32, 100_000, 62_500]
+            .into_iter()
+            .flat_map(u32::to_le_bytes)
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(u32::from_le_bytes(raw[44..48].try_into().unwrap()), 500_000);
+    assert_eq!(u32::from_le_bytes(raw[48..52].try_into().unwrap()), 600);
+    assert_eq!(u16::from_le_bytes(raw[60..62].try_into().unwrap()), 0);
+    assert_eq!(u16::from_le_bytes(raw[62..64].try_into().unwrap()), 1);
+    assert_eq!(u16::from_le_bytes(raw[64..66].try_into().unwrap()), 1);
+    assert_eq!(&raw[66..68], &[0, 0]);
+    for (offset, value) in [(68, 2), (72, 3), (76, 4), (80, 5), (84, 6), (88, 1)] {
+        assert_eq!(
+            u32::from_le_bytes(raw[offset..offset + 4].try_into().unwrap()),
+            value
+        );
+    }
+    assert_eq!(
+        u32::from_le_bytes(raw[raw.len() - 4..].try_into().unwrap()),
+        crc32(&raw[..raw.len() - 4])
+    );
+
+    let n = encode_dcc_snapshot(&mut out, 9, 2, 0, snapshot).unwrap();
+    let unsupported = decode(&out[..n]);
+    assert_eq!(unsupported[18], ctg1::DCC_STATUS_UNSUPPORTED_VERSION as u8);
+    assert_eq!(
+        u32::from_le_bytes(unsupported[40..44].try_into().unwrap()),
+        ctg1::DCC_SENTINEL_UNAVAILABLE_U32
+    );
+    let unavailable = DccSnapshot::unavailable();
+    assert_eq!(unavailable.busy_us, ctg1::DCC_SENTINEL_UNAVAILABLE_U32);
+    assert_ne!(unavailable.busy_us, 0);
 }
 #[test]
 fn request_survives_every_fragment_boundary() {
@@ -538,7 +699,14 @@ fn discovery_profiles_and_layouts() {
                     let word = |i| u32::from_le_bytes(raw[i..i + 4].try_into().unwrap());
                     assert_eq!(raw.len(), 44);
                     assert_eq!(word(8), 42);
-                    assert_eq!(word(12), 1);
+                    assert_eq!(
+                        u16::from_le_bytes(raw[12..14].try_into().unwrap()),
+                        ctg1::MAJOR
+                    );
+                    assert_eq!(
+                        u16::from_le_bytes(raw[14..16].try_into().unwrap()),
+                        ctg1::MINOR
+                    );
                     assert_eq!(word(28), slot);
                     assert_eq!(word(36), u32::from(profile));
                     let allowed = word(20);
@@ -551,6 +719,18 @@ fn discovery_profiles_and_layouts() {
                     );
                     assert_eq!(allowed & 8 != 0, writable && authenticated && profile == 0);
                     assert_eq!(allowed & 16 != 0, writable && profile != 0);
+                    assert_eq!(
+                        allowed & ctg1::FEATURE_DCC_DIAGNOSTICS != 0,
+                        lanephase_firmware::config::LAB_DCC && !lanephase_firmware::config::RX_ONLY
+                    );
+                    assert_eq!(allowed & ctg1::FEATURE_MAC_ACK, 0);
+                    assert_eq!(
+                        allowed & ctg1::FEATURE_TX_REPORT != 0,
+                        writable
+                            && profile == 1
+                            && lanephase_firmware::config::LAB_DCC
+                            && !lanephase_firmware::config::RX_ONLY
+                    );
                     assert!(encode_capabilities(&mut out[..n - 1], 42, facts).is_err());
                 }
             }

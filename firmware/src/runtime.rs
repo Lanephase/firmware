@@ -6,6 +6,7 @@ use crate::{
     protocol::{self as wire, CaptureMeta, Decoder, Request, MAX_ENCODED, MAX_PACKET},
 };
 use core::{
+    cell::RefCell,
     ffi::c_void,
     sync::atomic::{AtomicU32, Ordering},
 };
@@ -15,6 +16,7 @@ use embassy_sync::{
 };
 use static_cell::StaticCell;
 
+mod dcc_telemetry;
 mod message_family;
 
 type Mutex = CriticalSectionRawMutex;
@@ -32,6 +34,7 @@ unsafe extern "C" {
         data: *const u8,
         len: usize,
         system_sequence: bool,
+        report: bool,
         usb: bool,
         epoch: u32,
         expires_us: i64,
@@ -164,6 +167,17 @@ impl RecordClock {
     }
 }
 
+fn bounded_tx_deadline_us(record_expiry_us: i64, packet: &[u8], lab: bool) -> i64 {
+    if !lab {
+        return record_expiry_us;
+    }
+    let Some(lifetime_us) = wire::geonetworking_lifetime_us(packet) else {
+        return record_expiry_us;
+    };
+    let started_us = record_expiry_us.saturating_sub(MAX_RESIDENCE_US);
+    record_expiry_us.min(started_us.saturating_add(lifetime_us))
+}
+
 struct Tx {
     expires_us: i64,
     origin: Origin,
@@ -215,10 +229,12 @@ static USB_CHUNKS: Channel<Mutex, Lease<Chunk>, 4> = Channel::new();
 static BLE_CHUNKS: Channel<Mutex, Lease<Chunk>, 4> = Channel::new();
 static BLE_EPOCH: AtomicU32 = AtomicU32::new(0);
 static ENROLL_DONE: Signal<Mutex, i32> = Signal::new();
-static TX_DONE: Signal<Mutex, i32> = Signal::new();
+static TX_DONE: Signal<Mutex, (i32, u16)> = Signal::new();
 static STATS_TICK: Signal<Mutex, ()> = Signal::new();
 static MESSAGE_FAMILY_COUNTS: [AtomicU32; message_family::COUNT] =
     [const { AtomicU32::new(0) }; message_family::COUNT];
+static DCC_STATE: embassy_sync::blocking_mutex::Mutex<Mutex, RefCell<crate::dcc::Gate>> =
+    embassy_sync::blocking_mutex::Mutex::new(RefCell::new(crate::dcc::Gate::new()));
 
 // Symbols intentionally retained for debugger inspection without contaminating
 // the Android binary byte stream with logs.
@@ -365,9 +381,72 @@ extern "C" fn lp_rs_enroll_done(status: i32) {
     ENROLL_DONE.signal(status);
 }
 #[no_mangle]
-extern "C" fn lp_rs_tx_done(status: i32) {
-    TX_DONE.signal(status);
+extern "C" fn lp_rs_tx_done(status: i32, report: u16) {
+    TX_DONE.signal((status, report));
 }
+
+#[no_mangle]
+pub extern "C" fn lp_rs_dcc_radio_queue(depth: u32, capacity: u32) {
+    dcc_telemetry::publish_queue(depth, capacity);
+}
+
+#[no_mangle]
+pub extern "C" fn lp_rs_dcc_radio_enqueued() {
+    dcc_telemetry::publish_enqueued();
+}
+
+#[no_mangle]
+pub extern "C" fn lp_rs_dcc_tx_result(status: i32) {
+    dcc_telemetry::publish_tx_result(status);
+}
+
+fn ingest_cbr_sample(
+    sequence: u32,
+    busy_us: u32,
+    sample_end_us: i64,
+    now_us: i64,
+    source: u8,
+) -> bool {
+    DCC_STATE.lock(|state| {
+        let mut gate = state.borrow_mut();
+        let accepted = gate.accept_sample_from(sequence, busy_us, sample_end_us, now_us, source);
+        dcc_telemetry::publish_gate(gate.snapshot(), None);
+        accepted
+    })
+}
+
+/// Ingest a calibrated on-board CCA measurement. `sample_end_us` uses the
+/// `esp_timer_get_time()` clock and marks the end of one 100 ms window.
+#[no_mangle]
+pub extern "C" fn lp_rs_cbr_sample(sequence: u32, busy_us: u32, sample_end_us: i64) -> bool {
+    if !config::LAB_DCC || !config::DCC_CCA_CALIBRATED {
+        return false;
+    }
+    let now_us = unsafe { esp_timer_get_time() };
+    ingest_cbr_sample(
+        sequence,
+        busy_us,
+        sample_end_us,
+        now_us,
+        wire::ctg1::DCC_SOURCE_CALIBRATED_CCA as u8,
+    )
+}
+
+/// Called by the Lab-only radio handoff while the Wi-Fi driver mutex is held.
+/// Zero admits the TX. A nonzero value is a bounded DCC deferral result.
+#[no_mangle]
+pub extern "C" fn lp_rs_dcc_gate(packet_len: u32, now_us: i64) -> u32 {
+    if !config::LAB_DCC {
+        return 0;
+    }
+    DCC_STATE.lock(|state| {
+        let mut gate = state.borrow_mut();
+        let status = gate.admit(packet_len, now_us);
+        dcc_telemetry::publish_gate(gate.snapshot(), Some(status == 0));
+        status
+    })
+}
+
 #[no_mangle]
 extern "C" fn lp_rs_statistics_tick() {
     STATS_TICK.signal(());
@@ -431,7 +510,8 @@ async fn input(usb: bool) {
             };
             match wire::parse_record(decoded, usb) {
                 Request::Transmit { id, flags, packet } => {
-                    let expires_us = expires.unwrap_or(0);
+                    let expires_us =
+                        bounded_tx_deadline_us(expires.unwrap_or(0), packet, config::LAB_DCC);
                     if unsafe { lp_update_pending() } {
                         origin.reject(&mut out, id, wire::INVALID_STATE, packet.len() as u16);
                     } else if unsafe { esp_timer_get_time() } >= expires_us {
@@ -496,6 +576,17 @@ async fn input(usb: bool) {
                         origin.reply(&out[..n]);
                     }
                 }
+                Request::DccDiagnostics { id, major, minor } => {
+                    if config::LAB_DCC && !config::RX_ONLY {
+                        let now_us = unsafe { esp_timer_get_time() };
+                        let snapshot = dcc_telemetry::snapshot(now_us);
+                        if let Ok(n) =
+                            wire::encode_dcc_snapshot(&mut out, id, major, minor, snapshot)
+                        {
+                            origin.reply(&out[..n]);
+                        }
+                    }
+                }
                 Request::Identity { id } => {
                     let mut version = [0; 32];
                     let profile = unsafe { lp_platform_identity(version.as_mut_ptr()) };
@@ -528,6 +619,18 @@ async fn input(usb: bool) {
                     };
                     let n = wire::encode_update_result(&mut out, id, status).unwrap();
                     origin.reply(&out[..n]);
+                }
+                Request::CbrSample { sequence, busy_us } => {
+                    if config::LAB_DCC && !config::DCC_CCA_CALIBRATED {
+                        let now_us = unsafe { esp_timer_get_time() };
+                        let _ = ingest_cbr_sample(
+                            sequence,
+                            busy_us,
+                            chunk.received_us,
+                            now_us,
+                            wire::ctg1::DCC_SOURCE_EXTERNAL_USB as u8,
+                        );
+                    }
                 }
                 Request::Ignore => {}
             }
@@ -629,8 +732,15 @@ async fn statistics() {
 #[embassy_executor::task]
 async fn transmit() {
     let mut out = [0; MAX_ENCODED];
+    let mut sequence = 0u16;
     loop {
-        let tx = TRANSMITS.receive().await;
+        let mut tx = TRANSMITS.receive().await;
+        let report = config::LAB_DCC && wire::tx_report(tx.flags, &tx.bytes[..tx.len]);
+        if report {
+            // Compact report requests own the MAC sequence. The signed GN bytes stay intact.
+            sequence = sequence.wrapping_add(16);
+            tx.bytes[22..24].copy_from_slice(&sequence.to_le_bytes());
+        }
         // The dedicated IDF radio worker may block on the Wi-Fi mutex. It holds
         // this pointer only until it signals completion. This task is never canceled.
         let (usb, epoch) = match tx.origin {
@@ -642,19 +752,21 @@ async fn transmit() {
                 tx.bytes.as_ptr(),
                 tx.len,
                 tx.flags & wire::TX_SYSTEM_SEQUENCE != 0,
+                report,
                 usb,
                 epoch,
                 tx.expires_us,
             )
         };
-        let status = TX_DONE.wait().await;
-        let n = wire::encode_tx_result(
+        let (status, observation) = TX_DONE.wait().await;
+        let n = wire::encode_tx_report(
             &mut out,
             tx.id,
             status,
             tx.len as u16,
             &tx.bytes[..tx.len],
             tx.flags,
+            observation,
         )
         .expect("bounded TX result");
         tx.origin.reply(&out[..n]);
@@ -706,6 +818,74 @@ pub extern "C" fn lp_rs_task_storage_bytes() -> usize {
 
 #[cfg(test)]
 mod tests {
+    fn gn_packet(basic: u8, encoded_lifetime: u8) -> Vec<u8> {
+        let mut packet = vec![0; 36];
+        packet[0] = 0x08;
+        packet[24..32].copy_from_slice(&[0xaa, 0xaa, 0x03, 0, 0, 0, 0x89, 0x47]);
+        packet[32] = basic;
+        packet[34] = encoded_lifetime;
+        packet[35] = 1;
+        packet
+    }
+
+    #[test]
+    fn lab_geonetworking_deadline_uses_lifetime_from_first_ctg1_byte() {
+        let short = gn_packet(0x11, 2 << 2);
+        assert_eq!(
+            super::wire::geonetworking_lifetime_us(&short),
+            Some(100_000)
+        );
+        assert_eq!(
+            super::bounded_tx_deadline_us(1_000_000, &short, true),
+            100_000
+        );
+        assert_eq!(
+            super::bounded_tx_deadline_us(1_000_000, &short, false),
+            1_000_000
+        );
+
+        let long = gn_packet(0x12, (3 << 2) | 1);
+        assert_eq!(
+            super::wire::geonetworking_lifetime_us(&long),
+            Some(3_000_000)
+        );
+        assert_eq!(
+            super::bounded_tx_deadline_us(1_000_000, &long, true),
+            1_000_000
+        );
+
+        // Exact Basic Header emitted by Awareness.swift for normal one-second SHB.
+        let awareness = gn_packet(0x11, 5);
+        assert_eq!(&awareness[32..], &[0x11, 0, 5, 1]);
+        assert_eq!(
+            super::wire::geonetworking_lifetime_us(&awareness),
+            Some(1_000_000)
+        );
+        assert_eq!(
+            super::wire::geonetworking_lifetime_us(&awareness[..35]),
+            None
+        );
+        for (lt, micros) in [(0x04, 50_000), (0x06, 10_000_000), (0xff, 6_300_000_000)] {
+            let frame = gn_packet(0x12, lt);
+            assert_eq!(super::wire::geonetworking_lifetime_us(&frame), Some(micros));
+        }
+        let zero = gn_packet(0x11, 0);
+        assert_eq!(super::bounded_tx_deadline_us(1_000_000, &zero, true), 0);
+    }
+
+    #[test]
+    fn lifetime_cap_ignores_non_geonetworking_payloads() {
+        let mut raw = gn_packet(0x11, 1);
+        raw[24] = 0;
+        assert_eq!(super::wire::geonetworking_lifetime_us(&raw), None);
+        let unknown = gn_packet(0x13, 1);
+        assert_eq!(super::wire::geonetworking_lifetime_us(&unknown), None);
+        let control = gn_packet(0x11, 1);
+        let mut control = control;
+        control[0] = 0x00;
+        assert_eq!(super::wire::geonetworking_lifetime_us(&control), None);
+    }
+
     #[test]
     fn record_deadline_is_not_extended_by_fragmentation() {
         let mut clock = super::RecordClock::default();
