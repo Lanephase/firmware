@@ -136,6 +136,23 @@ The private 802.11p PHY/HMAC entry points are inherited from the original
 implementation. Their structure size assertions and successful final link check
 layout and symbol availability; they do not replace radio validation.
 
+For each resumed qualification run, record the board revision and antenna
+path, exact firmware and app revisions, SDK and PHY archive digests, selected
+profile, applicable test method, instruments, calibration dates, uncertainty,
+and responsible tester. Assign distinct evidence identifiers to the PHY and
+MAC measurements, channel occupancy, DCC admission, GeoNetworking delivery,
+and security checks. Record isolation and attenuation checks before the test
+and stop the run if isolation or instrumentation fails. Keep physical traces
+and synthetic fixtures separately attributed. Use CCA.md for the counter
+characterization and the independent fit and validation datasets.
+
+| Area | Applicable baseline and reference | Evidence and responsible role | State |
+|---|---|---|---|
+| Spectrum and receiver | Select the applicable regional ITS radio test standard with the RF lab. Use its specified methods and limits for bandwidth, power, mask, sensitivity and packet errors. | Instrument setup, calibration and traces. RF test lead. | Physical measurements pending |
+| MAC and radio driver | Compare the expected ITS-G5 frame and data rate with an independent capture, including FCS, sequence and unicast outcomes. | Correlate app submission IDs with driver reports and captured frames. Firmware test lead. | Physical captures pending |
+| GN and DCC | EN 302 636-4-1 V1.4.1 and TS 102 687 V1.2.1. Compare route decisions, lifetimes and gate timing with host vectors and synchronized reference observations. | Reference channel load, CBR, gate and packet traces. Protocol test lead. | Hardware correlation pending |
+| Security and Facilities | Use the station's declared TS 103 097 and Facilities profiles and an independent decoder with isolated test credentials. Confirm the editions, service permissions and cases before testing. | Per-hop signature and application payload results. Interoperability test lead. | Live interoperability pending |
+
 ## Native hop observations
 
 Hardware qualification is pending. Keep MAC_ACK_QUALIFIED false. On a

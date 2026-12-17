@@ -10,6 +10,14 @@ menu "Lanephase Configuration"
         default n
         select LP_UI
 
+    config LP_WAVESHARE_147_STATUS_LIGHT
+        bool "Waveshare LCD 1.47 RGB status light"
+        depends on LP_BOARD_WAVESHARE_LCD_147
+        default y
+        help
+            Use the onboard WS2812 on GPIO8 for receiver status. Disable
+            to leave the light off. This is separate from the LCD backlight.
+
     config LP_UI
         bool
         select LV_CONF_MINIMAL

@@ -2,7 +2,9 @@ import csv
 import io
 from pathlib import Path
 import struct
+import subprocess
 import sys
+import tempfile
 import unittest
 import zlib
 
@@ -41,3 +43,65 @@ class ProbeChecks(unittest.TestCase):
         self.assertEqual(rows[0]["raw1"], "2700")
         self.assertEqual(rows[0]["mhz"], "5900")
         self.assertEqual(rows[0]["admitted_us"], "")
+
+    def test_calibration_rejects_missing_windows_and_held_out_error(self):
+        rows = paired()
+        with self.assertRaisesRegex(ValueError, "Need ten measurements"):
+            cca_probe.fit(rows[:-1])
+        rows[75]["raw0"] += 200_000
+        with self.assertRaisesRegex(ValueError, "Reference error"):
+            cca_probe.fit(rows)
+
+    def test_calibration_rejects_bad_polarity_and_counter_range(self):
+        for field, value, reason in [
+            ("final", 0, "Mixed devices"),
+            ("raw0", 2**27, "Invalid measurement"),
+        ]:
+            with self.subTest(field=field):
+                rows = paired()
+                rows[75][field] = value
+                with self.assertRaisesRegex(ValueError, reason):
+                    cca_probe.fit(rows)
+
+    def test_firmware_rejects_wrong_device_and_invalid_observations(self):
+        source = """
+#include <assert.h>
+#include <stdint.h>
+#include "lp_cca_profile.h"
+#include "lp_cca_calibration.h"
+int main(void) {
+    uint8_t device[6] = {2, 0, 0, 0, 0, 1};
+    uint32_t counts[2] = {200, 100};
+    uint32_t busy = UINT32_MAX;
+    assert(lp_cca_calibrate(device, 100000, 0, 1, counts, &busy));
+    assert(busy >= 1 && busy <= 3); /* Residual margin and floating-point rounding. */
+    busy = UINT32_MAX;
+    assert(!lp_cca_calibrate(device, 102001, 0, 1, counts, &busy));
+    assert(!lp_cca_calibrate(device, 100000, 1, 1, counts, &busy));
+    counts[0]--;
+    assert(!lp_cca_calibrate(device, 100000, 0, 1, counts, &busy));
+    counts[0]++;
+    device[5]++;
+    assert(!lp_cca_calibrate(device, 100000, 0, 1, counts, &busy));
+    assert(busy == UINT32_MAX);
+}
+"""
+        with tempfile.TemporaryDirectory() as work:
+            path = Path(work)
+            (path / "lp_cca_profile.h").write_text(cca_probe.fit(paired()))
+            check = path / "check"
+            main = Path(__file__).resolve().parents[1] / "main"
+            compiler = ["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", str(main),
+                        "-I", work, "-x", "c", "-", "-o", str(check)]
+            channel = "-DCONFIG_LP_RX_FREQUENCY_MHZ=5900"
+            ticks = "-DCONFIG_LP_CCA_WINDOW=4000000"
+            subprocess.run(compiler + [channel, ticks], input=source, text=True, check=True)
+            subprocess.run([check], check=True)
+            for options, message in [
+                (["-DCONFIG_LP_RX_FREQUENCY_MHZ=5890", ticks], "Wrong calibration channel"),
+                ([channel, "-DCONFIG_LP_CCA_WINDOW=1"], "Wrong calibration window"),
+            ]:
+                rejected = subprocess.run(
+                    compiler + options, input=source, text=True, capture_output=True)
+                self.assertNotEqual(rejected.returncode, 0)
+                self.assertIn(message, rejected.stderr)

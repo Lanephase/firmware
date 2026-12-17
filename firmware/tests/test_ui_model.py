@@ -10,9 +10,18 @@ FIRMWARE = Path(__file__).resolve().parents[1]
 PROGRAM = r"""
 #include <assert.h>
 #include "model.h"
+#include "status_light.h"
 
 int main(void)
 {
+    assert(lp_status_light(LP_SCREEN_READY, false) == 0x00000a);
+    assert(lp_status_light(LP_SCREEN_PAIRING, false) == 0x100010);
+    assert(lp_status_light(LP_SCREEN_CONNECTED, false) == 0x001400);
+    assert(lp_status_light(LP_SCREEN_NO_DATA, false) == 0x000909);
+    assert(lp_status_light(LP_SCREEN_RECEIVING, false) == 0x160800);
+    assert(lp_status_light(LP_SCREEN_VERIFYING, false) == 0x160800);
+    assert(lp_status_light(LP_SCREEN_ROLLBACK, false) == 0x160000);
+    assert(lp_status_light(LP_SCREEN_REJECTED, true) == 0);
     // A held BOOT strap or a press carried into a new screen cannot confirm pairing.
     lp_ui_key_t key = {0};
     assert(lp_ui_key_poll(&key, true, 0) == LP_PRESS_NONE);

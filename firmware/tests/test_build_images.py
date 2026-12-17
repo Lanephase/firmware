@@ -17,6 +17,15 @@ CATALOG = json.loads((ROOT / 'images.json').read_text())
 
 
 class ImageMatrix(unittest.TestCase):
+    def test_release_sdkconfig_excludes_calibration_and_probe(self):
+        with tempfile.TemporaryDirectory() as work:
+            config = Path(work) / "sdkconfig"
+            for name in ("CONFIG_LP_CCA_CALIBRATED", "CONFIG_LP_CCA_PROBE"):
+                with self.subTest(name=name):
+                    config.write_text(name + "=y\n")
+                    with self.assertRaisesRegex(SystemExit, "experimental CCA"):
+                        build_images.check_sdkconfig(config, [])
+
     def test_standard_image_includes_the_board(self):
         self.assertEqual(build_images.image_file_name('lanephase', 'xiao-esp32c5', '2.72.0'),
                          'lanephase-firmware-xiao-esp32c5-v2.72.0.bin')
