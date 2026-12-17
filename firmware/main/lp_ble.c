@@ -85,6 +85,12 @@ static const ble_uuid128_t tx_uuid = BLE_UUID128_INIT(
 static const ble_uuid128_t settings_uuid = BLE_UUID128_INIT(
     0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
     0xf3, 0x4e, 0x7f, 0xf9, 0x02, 0x00, 0x50, 0x4c);
+#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+static const ble_uuid128_t settings_extension_uuid = BLE_UUID128_INIT(
+    0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
+    0xf3, 0x4e, 0x7f, 0xf9, 0x03, 0x00, 0x50, 0x4c);
+static uint8_t settings_extension;
+#endif
 
 static lp_ble_rx_callback_t rx_callback;
 static QueueHandle_t tx_free_queue;
@@ -395,20 +401,23 @@ static int delete_other_bonds(const ble_addr_t *retained_peer)
 static int settings_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
 {
     (void)attr;
-    (void)arg;
+    const bool extended = arg != NULL;
     if (conn != conn_handle || !link_secured || !owner_valid || !notify_enabled)
         return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (ctx->op == BLE_GATT_ACCESS_OP_READ_CHR) {
-        uint8_t bytes[LP_SETTINGS_SIZE];
-        if (!lp_settings_read(bytes)) return BLE_ATT_ERR_UNLIKELY;
-        return os_mbuf_append(ctx->om, bytes, sizeof(bytes)) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
+        uint8_t bytes[LP_SETTINGS_EXTENSION_READ_SIZE];
+        if (!(extended ? lp_settings_read_extension(bytes) : lp_settings_read(bytes)))
+            return BLE_ATT_ERR_UNLIKELY;
+        const uint16_t length = extended ? LP_SETTINGS_EXTENSION_READ_SIZE : LP_SETTINGS_SIZE;
+        return os_mbuf_append(ctx->om, bytes, length) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
     }
-    uint8_t bytes[12];
+    uint8_t bytes[LP_SETTINGS_EXTENSION_WRITE_SIZE];
     uint16_t n = 0;
     if (ctx->op != BLE_GATT_ACCESS_OP_WRITE_CHR || OS_MBUF_PKTLEN(ctx->om) > sizeof(bytes) ||
         ble_hs_mbuf_to_flat(ctx->om, bytes, sizeof(bytes), &n))
         return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
-    return lp_settings_write(bytes, n) ? 0 : BLE_ATT_ERR_UNLIKELY;
+    const bool ok = extended ? lp_settings_write_extension(bytes, n) : lp_settings_write(bytes, n);
+    return ok ? 0 : BLE_ATT_ERR_UNLIKELY;
 }
 
 static int gatt_access(uint16_t connection_handle, uint16_t attr_handle,
@@ -462,6 +471,15 @@ static const struct ble_gatt_svc_def services[] = {
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC |
                          BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
             },
+#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+            {
+                .uuid = &settings_extension_uuid.u,
+                .access_cb = settings_access,
+                .arg = &settings_extension,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC |
+                         BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
+            },
+#endif
             { 0 },
         },
     },

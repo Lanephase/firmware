@@ -449,6 +449,21 @@ mod tests {
     }
 
     #[test]
+    fn idle_update_rescales_the_closed_gate_without_admitting_early() {
+        let mut gate = Gate::new();
+        assert_eq!(gate.admit(100, 0), 0);
+        // 184 us / 0.0006, rounded up to whole microseconds.
+        assert_eq!(gate.gate_open_us(), Some(306_667));
+        assert!(gate.accept_sample(u32::MAX, 0, 100_000, 100_000));
+        assert!(gate.accept_sample(0, 0, 200_000, 200_000));
+        // The 200 ms update sets duty to 0.0010904. The remaining
+        // 106667 / 306667 of the 168746 us interval rounds down to 58694 us.
+        assert_eq!(gate.gate_open_us(), Some(258_694));
+        assert_eq!(gate.admit(100, 258_693), DEFER_STATUS_BASE | 1);
+        assert_eq!(gate.admit(100, 258_694), 0);
+    }
+
+    #[test]
     fn stale_samples_restore_restrictive_duty_fraction() {
         let mut gate = Gate::new();
         assert!(gate.accept_sample(1, 0, 100_000, 100_000));

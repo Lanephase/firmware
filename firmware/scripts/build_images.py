@@ -72,6 +72,8 @@ def expected_settings(files):
 
 def check_sdkconfig(sdkconfig, files):
     actual = set(sdkconfig.read_text().splitlines())
+    if {"CONFIG_LP_CCA_PROBE=y", "CONFIG_LP_CCA_CALIBRATED=y"} & actual:
+        raise SystemExit(f"{sdkconfig} contains experimental CCA instrumentation")
     missing = [line for line in expected_settings(files) if line not in actual]
     if missing:
         raise SystemExit(f"{sdkconfig} ignored board settings: {missing}")

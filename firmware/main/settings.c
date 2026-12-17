@@ -13,7 +13,7 @@
 // Never serialize the native C struct. NVS and GATT use the same five preference bytes.
 static const char ns[] = "lp-control";
 static lp_settings_t state = { .revision = 1, .brightness = LP_DEFAULT_BRIGHTNESS,
-    .dim = LP_DEFAULT_DIM, .sleep = LP_DEFAULT_SLEEP, .automatic = true };
+    .dim = LP_DEFAULT_DIM, .sleep = LP_DEFAULT_SLEEP, .automatic = true, .status_light = true };
 static SemaphoreHandle_t lock;
 static esp_timer_handle_t reboot;
 static atomic_uint rate;
@@ -68,7 +68,7 @@ static bool valid(lp_settings_t v)
 static lp_settings_t decode(const uint8_t *bytes, uint32_t revision)
 {
     return (lp_settings_t){ .revision = revision, .brightness = bytes[0], .dim = bytes[1],
-        .sleep = bytes[2], .language = bytes[3], .automatic = bytes[4] != 0 };
+        .sleep = bytes[2], .language = bytes[3], .automatic = bytes[4] != 0, .status_light = true };
 }
 
 static void restart(void *arg)
@@ -102,8 +102,12 @@ bool lp_settings_init(void)
     esp_err_t err = nvs_get_u8(h, "reset", &reset);
     bool ok = err == ESP_ERR_NVS_NOT_FOUND || (err == ESP_OK && (reset == 2 || reset == 3));
     if (ok && reset == 3) {
+#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+        err = nvs_erase_key(h, "prefs-v2");
+        ok = err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND;
+#endif
         err = nvs_erase_key(h, "prefs-v1");
-        ok = (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(h) == ESP_OK &&
+        ok = ok && (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(h) == ESP_OK &&
              erase_namespace("lp_test") && erase_namespace("lp-ui");
     }
     uint8_t bytes[9];
@@ -115,6 +119,24 @@ bool lp_settings_init(void)
             if (valid(v) && v.revision) state = v;
         } else if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_OK) ok = false;
     }
+#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+    // The full record shares the revision of the legacy characteristic.
+    uint8_t extended[10];
+    size_t extended_size = sizeof(extended);
+    if (ok) {
+        err = nvs_get_blob(h, "prefs-v2", extended, &extended_size);
+        if (err == ESP_OK && extended_size == sizeof(extended)
+            && extended[4] <= 1 && extended[9] <= 1) {
+            lp_settings_t v = decode(extended, get32(extended + 5));
+            v.status_light = extended[9] != 0;
+            if (valid(v) && v.revision) {
+                if (state.revision == 1 || v.revision - state.revision < UINT32_C(0x80000000))
+                    state = v;
+                else state.status_light = v.status_light;
+            }
+        } else if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_OK) ok = false;
+    }
+#endif
     nvs_close(h);
     ready = ok;
     return ok;
@@ -141,24 +163,34 @@ lp_settings_t lp_settings_get(void)
     return result;
 }
 
-bool lp_settings_set(lp_settings_t v)
+static bool set_preferences(lp_settings_t v, bool update_light)
 {
     if (!ready || !(capabilities() & LP_DISPLAY) || !valid(v)) return false;
     xSemaphoreTake(lock, portMAX_DELAY);
     uint8_t flags = capabilities();
     bool ok = !restarting && (flags & LP_DISPLAY) && v.revision == state.revision &&
+              (!update_light || lp_ui_has_status_light()) &&
               ((flags & LP_BRIGHTNESS) || v.brightness == state.brightness) &&
               ((flags & LP_IDLE_TIMERS) || (v.dim == state.dim && v.sleep == state.sleep));
-    uint8_t bytes[9], previous[5];
+    if (!update_light) v.status_light = state.status_light;
+#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+    uint8_t bytes[10];
+    const char *key = "prefs-v2";
+    bytes[9] = v.status_light;
+#else
+    uint8_t bytes[9];
+    const char *key = "prefs-v1";
+#endif
+    uint8_t previous[5];
     encode(bytes, v);
     encode(previous, state);
-    if (ok && memcmp(bytes, previous, 5) != 0) {
+    if (ok && (memcmp(bytes, previous, 5) != 0 || v.status_light != state.status_light)) {
         v.revision = v.revision == UINT32_MAX ? 1 : v.revision + 1;
         put32(bytes + 5, v.revision);
         nvs_handle_t h;
         ok = nvs_open(ns, NVS_READWRITE, &h) == ESP_OK;
         if (ok) {
-            ok = nvs_set_blob(h, "prefs-v1", bytes, sizeof(bytes)) == ESP_OK && nvs_commit(h) == ESP_OK;
+            ok = nvs_set_blob(h, key, bytes, sizeof(bytes)) == ESP_OK && nvs_commit(h) == ESP_OK;
             nvs_close(h);
         }
         if (ok) state = v;
@@ -166,6 +198,8 @@ bool lp_settings_set(lp_settings_t v)
     xSemaphoreGive(lock);
     return ok;
 }
+
+bool lp_settings_set(lp_settings_t v) { return set_preferences(v, false); }
 
 static bool command_at(uint8_t command, uint32_t revision)
 {
@@ -198,7 +232,7 @@ bool lp_settings_command(uint8_t command)
 
 void lp_settings_rate(uint32_t pps) { atomic_store(&rate, pps); }
 
-bool lp_settings_read(uint8_t out[LP_SETTINGS_SIZE])
+static bool read_preferences(uint8_t *out, bool extended)
 {
     if (!ready || !LP_SETTINGS_BOARD) return false;
     lp_settings_t v = lp_settings_get();
@@ -211,7 +245,20 @@ bool lp_settings_read(uint8_t out[LP_SETTINGS_SIZE])
     uint32_t counts[6];
     lp_settings_counts(counts);
     for (unsigned i = 0; i < 6; ++i) put32(out + 16 + 4 * i, counts[i]);
+    if (extended) {
+        const bool available = lp_ui_has_status_light() && (out[2] & LP_DISPLAY);
+        out[0] = LP_SETTINGS_EXTENSION_VERSION;
+        out[40] = available ? LP_SETTINGS_FEATURE_STATUS_LIGHT : 0;
+        out[41] = available && v.status_light;
+    }
     return true;
+}
+
+bool lp_settings_read(uint8_t out[LP_SETTINGS_SIZE]) { return read_preferences(out, false); }
+
+bool lp_settings_read_extension(uint8_t out[LP_SETTINGS_EXTENSION_READ_SIZE])
+{
+    return read_preferences(out, true);
 }
 
 bool lp_settings_write(const uint8_t *bytes, size_t length)
@@ -222,4 +269,17 @@ bool lp_settings_write(const uint8_t *bytes, size_t length)
     if (bytes[2] == 0)
         return length == 12 && bytes[11] <= 1 && lp_settings_set(decode(bytes + 7, revision));
     return length == 7 && command_at(bytes[2], revision);
+}
+
+bool lp_settings_write_extension(const uint8_t *bytes, size_t length)
+{
+    if (!ready || !LP_SETTINGS_BOARD || length < 7 || bytes[0] != LP_SETTINGS_EXTENSION_VERSION ||
+        bytes[1] != LP_SETTINGS_BOARD) return false;
+    uint32_t revision = get32(bytes + 3);
+    if (bytes[2] != 0) return length == 7 && command_at(bytes[2], revision);
+    if (length != LP_SETTINGS_EXTENSION_WRITE_SIZE || bytes[11] > 1 || bytes[12] > 1) return false;
+    lp_settings_t value = decode(bytes + 7, revision);
+    value.status_light = bytes[12] != 0;
+    const bool available = lp_ui_has_status_light();
+    return (available || !value.status_light) && set_preferences(value, available);
 }

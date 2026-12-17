@@ -1,0 +1,19 @@
+{
+  "version": 2,
+  "characteristic": "4C500003-F97F-4EF3-B519-4E6F805C4F7D",
+  "readBytes": 42,
+  "writePreferencesBytes": 13,
+  "flagsOffset": 40,
+  "preferences": {
+    "statusLight": {
+      "flag": 1,
+      "readOffset": 41,
+      "writeOffset": 12,
+      "values": [0, 1]
+    }
+  },
+  "vectors": {
+    "lightRead": [2,3,127,2,0,0,0,80,15,120,6,0,42,0,0,0,1,0,0,0,2,0,0,0,3,0,0,0,4,0,0,0,5,0,0,0,6,0,0,0,1,0],
+    "lightSave": [2,3,0,1,0,0,0,80,15,120,6,0,0]
+  }
+}

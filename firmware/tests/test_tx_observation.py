@@ -8,9 +8,38 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = r"""
 #include <assert.h>
+#include "lp_tx_handoff.h"
 #include "lp_tx_observation.h"
 
+static unsigned gates, submitted;
+static uint32_t gate(uint32_t length, int64_t now) {
+    assert(length == 100);
+    ++gates;
+    return now < 150 ? 0x0dcc0001 : 0;
+}
+
+static int32_t driver(void *packet) {
+    ++submitted;
+    return *(const int32_t *)packet;
+}
+
+static void check_handoff(void) {
+    int32_t result = -1;
+    assert(lp_tx_handoff(130, 130, 100, 0x107, gate, driver, &result) == 0x107);
+    assert(gates == 0 && submitted == 0);
+    assert(lp_tx_handoff(149, 160, 100, 0x107, gate, driver, &result) == 0x0dcc0001);
+    assert(gates == 1 && submitted == 0);
+    assert(lp_tx_handoff(150, 150, 100, 0x107, gate, driver, &result) == 0x107);
+    assert(gates == 1 && submitted == 0);
+    assert(lp_tx_handoff(150, 160, 100, 0x107, gate, driver, &result) == -1);
+    assert(gates == 2 && submitted == 1);
+    result = 0;
+    assert(lp_tx_handoff(149, 160, 100, 0x107, 0, driver, &result) == 0);
+    assert(gates == 2 && submitted == 2);
+}
+
 int main(void) {
+    check_handoff();
     lp_tx_observation_t slot;
     uint8_t frame[24] = {8};
     frame[4] = frame[10] = 2;

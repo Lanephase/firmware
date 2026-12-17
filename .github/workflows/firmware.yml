@@ -79,6 +79,14 @@ jobs:
           cargo fmt --check
           cargo clippy --locked --all-targets --features firmware -- -D warnings
           cargo test --locked --features firmware
+      - name: Test Lab and receive-only admission on the host
+        run: |
+          set -euo pipefail
+          rx_config=$(mktemp "$RUNNER_TEMP/rx-only.XXXXXXXX")
+          trap 'rm -f "$rx_config"' EXIT
+          printf '%s\n' CONFIG_LP_RX_ONLY=y > "$rx_config"
+          LP_LAB_BOARD=waveshare-c5-touch-lcd-169 cargo test --locked --features firmware
+          LP_SDKCONFIG="$rx_config" cargo test --locked --features firmware
       - name: Require 80% Rust line coverage
         run: |
           rustup component add llvm-tools-preview
