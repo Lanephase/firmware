@@ -934,16 +934,29 @@ mod routing_tests {
     use super::*;
     pub(super) static USB_CALLS: AtomicU32 = AtomicU32::new(0);
     pub(super) static BLE_CALLS: AtomicU32 = AtomicU32::new(0);
+    /// Control replies by transport (true for USB), for tests that correlate request ids.
+    pub(super) static REPLIES: std::sync::Mutex<Vec<(bool, Vec<u8>)>> =
+        std::sync::Mutex::new(Vec::new());
+
+    fn keep(usb: bool, data: *const u8, len: usize) {
+        // SAFETY: the runtime passes a live, initialized reply slice for this call.
+        let bytes = unsafe { core::slice::from_raw_parts(data, len) }.to_vec();
+        REPLIES.lock().unwrap().push((usb, bytes));
+    }
 
     #[export_name = "lp_platform_emit"]
-    extern "C" fn mock_emit(_: *const u8, _: usize, control: bool, usb_only: bool) -> u32 {
+    extern "C" fn mock_emit(data: *const u8, len: usize, control: bool, usb_only: bool) -> u32 {
         USB_CALLS.fetch_add(if control && usb_only { 1 } else { 100 }, Ordering::Relaxed);
+        if control && usb_only {
+            keep(true, data, len);
+        }
         0
     }
 
     #[export_name = "lp_platform_ble_reply"]
-    extern "C" fn mock_reply(_: *const u8, _: usize, epoch: u32) -> bool {
+    extern "C" fn mock_reply(data: *const u8, len: usize, epoch: u32) -> bool {
         BLE_CALLS.fetch_add(1, Ordering::Relaxed);
+        keep(false, data, len);
         epoch == 42
     }
 

@@ -329,6 +329,17 @@ fragment, including waits before driver handoff. Stale jobs return
 mutually exclusive. Lab firmware also caps residence by the remaining
 GeoNetworking lifetime and applies the separate DCC gate described below.
 
+USB and BLE share the TX pool, the transmit task and the DCC gate. A Lab host
+test drives both producers through the real input and transmit tasks on a
+virtual clock. It checks that each result returns only to its producer with
+the original request ID, that pool exhaustion rejects only the request that
+did not fit, that DCC wait codes count down with elapsed time and that the
+receiver profile is unchanged after the load. With `LP_TEST_TRACE_DIR` set,
+the test writes a JSON Lines trace that depends only on the build
+configuration and the virtual clock. CI runs it for the default, Lab and
+receive-only builds, repeats the run, requires identical traces and keeps
+them as the `firmware-host-traces` artifact.
+
 ## Feature parity
 
 | Existing feature | Rust implementation |
