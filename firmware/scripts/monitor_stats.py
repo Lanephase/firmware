@@ -70,7 +70,8 @@ def tx_request(request_id: int, packet: bytes, *, compact: bool = False) -> byte
     struct.pack_into("<4sBBHIHH", frame, 0, b"CTG1", 1, 2, 16, request_id, len(packet), 3 if compact else 1)
     frame[16:-4] = packet
     struct.pack_into("<I", frame, len(frame) - 4, zlib.crc32(frame[:-4]))
-    return cobs_encode(frame) + b"\x00"
+    # A leading delimiter discards any partial record left by an interrupted write.
+    return b"\x00" + cobs_encode(frame) + b"\x00"
 
 
 def print_statistics(frame: bytes) -> None:

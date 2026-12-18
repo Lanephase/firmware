@@ -4,6 +4,7 @@ use crate::{
     config,
     pool::{Lease, Pool, Slot},
     protocol::{self as wire, CaptureMeta, Decoder, Request, MAX_ENCODED, MAX_PACKET},
+    tx_timing::{bounded_tx_deadline_us, RecordClock},
 };
 use core::{
     cell::RefCell,
@@ -147,35 +148,6 @@ impl Origin {
         let n = wire::encode_result(out, id, status, len, &[]).expect("bounded TX error");
         self.reply(&out[..n]);
     }
-}
-
-// This local residence limit starts at the first CTG1 fragment. TS 103 900
-// 6.1.5 and TS 103 300-3 6.4.4 measure generation at the host facilities
-// layer. CTG1 has no originating trigger, position clock or expiry metadata.
-// USB/BLE input and radio queue delay must not be confused with those clocks.
-const MAX_RESIDENCE_US: i64 = 1_000_000;
-#[derive(Default)]
-struct RecordClock(Option<i64>);
-impl RecordClock {
-    fn observe(&mut self, byte: u8, received_us: i64) -> Option<i64> {
-        if byte == 0 {
-            self.0.take().map(|t| t.saturating_add(MAX_RESIDENCE_US))
-        } else {
-            self.0.get_or_insert(received_us);
-            None
-        }
-    }
-}
-
-fn bounded_tx_deadline_us(record_expiry_us: i64, packet: &[u8], lab: bool) -> i64 {
-    if !lab {
-        return record_expiry_us;
-    }
-    let Some(lifetime_us) = wire::geonetworking_lifetime_us(packet) else {
-        return record_expiry_us;
-    };
-    let started_us = record_expiry_us.saturating_sub(MAX_RESIDENCE_US);
-    record_expiry_us.min(started_us.saturating_add(lifetime_us))
 }
 
 struct Tx {
@@ -899,6 +871,54 @@ mod tests {
     }
 
     #[test]
+    fn fragmented_submit_preserves_the_original_lifetime_through_the_wire_parser() {
+        if super::config::RX_ONLY {
+            return;
+        }
+        for (basic, lifetime, expected_us) in [(0x11, 0x04, 50_000), (0x12, 0x05, 1_000_000)] {
+            let mut packet = gn_packet(basic, lifetime);
+            packet[33] = 0xff; // This byte does not encode the lifetime.
+            let mut decoded = b"CTG1\x01\x02\x10\x00".to_vec();
+            decoded.extend_from_slice(&123u32.to_le_bytes());
+            decoded.extend_from_slice(&(packet.len() as u16).to_le_bytes());
+            decoded.extend_from_slice(&0u16.to_le_bytes());
+            decoded.extend_from_slice(&packet);
+            decoded.extend_from_slice(&super::wire::crc32(&decoded).to_le_bytes());
+            // This fixture fits in one short COBS block between each zero.
+            let mut encoded = Vec::new();
+            for block in decoded.split(|byte| *byte == 0) {
+                encoded.push((block.len() + 1) as u8);
+                encoded.extend_from_slice(block);
+            }
+            encoded.push(0);
+
+            let first = 100_000;
+            let last = first + expected_us;
+            let mut clock = super::RecordClock::default();
+            let mut decoder = super::Decoder::new();
+            let mut parsed = 0;
+            for (index, byte) in encoded.into_iter().enumerate() {
+                let now = if index < 8 { first } else { last };
+                let expiry = clock.observe(byte, now);
+                let Some(record) = decoder.push(byte) else {
+                    continue;
+                };
+                let super::Request::Transmit { id, packet, .. } =
+                    super::wire::parse_record(record, true)
+                else {
+                    panic!("expected a valid fragmented submit");
+                };
+                assert_eq!(id, 123);
+                let deadline = super::bounded_tx_deadline_us(expiry.unwrap(), packet, true);
+                assert_eq!(deadline, last);
+                assert!(now >= deadline);
+                parsed += 1;
+            }
+            assert_eq!(parsed, 1);
+        }
+    }
+
+    #[test]
     fn configured_task_arena_has_enough_space() {
         let capacity = if super::MAX_PACKET <= 2352 {
             16384
@@ -914,16 +934,29 @@ mod routing_tests {
     use super::*;
     pub(super) static USB_CALLS: AtomicU32 = AtomicU32::new(0);
     pub(super) static BLE_CALLS: AtomicU32 = AtomicU32::new(0);
+    /// Control replies by transport (true for USB), for tests that correlate request ids.
+    pub(super) static REPLIES: std::sync::Mutex<Vec<(bool, Vec<u8>)>> =
+        std::sync::Mutex::new(Vec::new());
+
+    fn keep(usb: bool, data: *const u8, len: usize) {
+        // SAFETY: the runtime passes a live, initialized reply slice for this call.
+        let bytes = unsafe { core::slice::from_raw_parts(data, len) }.to_vec();
+        REPLIES.lock().unwrap().push((usb, bytes));
+    }
 
     #[export_name = "lp_platform_emit"]
-    extern "C" fn mock_emit(_: *const u8, _: usize, control: bool, usb_only: bool) -> u32 {
+    extern "C" fn mock_emit(data: *const u8, len: usize, control: bool, usb_only: bool) -> u32 {
         USB_CALLS.fetch_add(if control && usb_only { 1 } else { 100 }, Ordering::Relaxed);
+        if control && usb_only {
+            keep(true, data, len);
+        }
         0
     }
 
     #[export_name = "lp_platform_ble_reply"]
-    extern "C" fn mock_reply(_: *const u8, _: usize, epoch: u32) -> bool {
+    extern "C" fn mock_reply(data: *const u8, len: usize, epoch: u32) -> bool {
         BLE_CALLS.fetch_add(1, Ordering::Relaxed);
+        keep(false, data, len);
         epoch == 42
     }
 

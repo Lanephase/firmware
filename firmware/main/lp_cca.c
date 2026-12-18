@@ -13,9 +13,8 @@ extern void phy_set_cca_cnt(uint32_t window, uint32_t start);
 extern uint32_t phy_get_cca_cnt(uint32_t counters[2]);
 #if CONFIG_LP_CCA_CALIBRATED
 #include "lp_cca_profile.h"
+#include "lp_cca_calibration.h"
 extern bool lp_rs_cbr_sample(uint32_t sequence, uint32_t busy_us, int64_t end_us);
-_Static_assert(CONFIG_LP_RX_FREQUENCY_MHZ == LP_CCA_MHZ, "Wrong calibration channel");
-_Static_assert(CONFIG_LP_CCA_WINDOW == LP_CCA_TICKS, "Wrong calibration window");
 #endif
 
 _Static_assert((CONFIG_LP_RX_FREQUENCY_MHZ - 5860) % 10 == 0, "Invalid CCA channel");
@@ -67,16 +66,9 @@ static void sample(void *arg) {
     ++sequence;
     uint32_t busy = UINT32_MAX;
 #if CONFIG_LP_CCA_CALIBRATED
-    if (interval >= 98000 && interval <= 102000 && before != after &&
-        after == LP_CCA_DONE && memcmp(device, lp_cca_device, 6) == 0) {
-        const double raw = counts[LP_CCA_CHANNEL];
-        const double estimate = raw * LP_CCA_GAIN + LP_CCA_OFFSET;
-        if (raw >= LP_CCA_MIN && raw <= LP_CCA_MAX && estimate >= -5000 && estimate <= 105000) {
-            const double upper = estimate + LP_CCA_MARGIN;
-            const uint32_t value = upper >= 100000 ? 100000 : upper <= 0 ? 0 : (uint32_t)(upper + 0.999);
-            if (lp_rs_cbr_sample(sequence, value, now)) busy = value;
-        }
-    }
+    uint32_t value;
+    if (lp_cca_calibrate(device, interval, before, after, counts, &value) &&
+        lp_rs_cbr_sample(sequence, value, now)) busy = value;
 #endif
     report(interval > UINT32_MAX ? UINT32_MAX : (uint32_t)interval, before, after, counts, busy);
 }

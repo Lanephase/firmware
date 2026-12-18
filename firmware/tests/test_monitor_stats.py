@@ -14,7 +14,9 @@ with patch.object(sys, "path", [str(Path(__file__).resolve().parents[1] / "scrip
 class Monitor(unittest.TestCase):
     def test_tx_flags_and_crc(self):
         for compact, flags in [(False, 1), (True, 3)]:
-            raw = cobs_decode(tx_request(7, b"abc", compact=compact)[:-1])
+            record = tx_request(7, b"abc", compact=compact)
+            self.assertEqual((record[0], record[-1]), (0, 0))
+            raw = cobs_decode(record[1:-1])
             self.assertEqual(struct.unpack_from("<IHH", raw, 8), (7, 3, flags))
             self.assertEqual(zlib.crc32(raw[:-4]), int.from_bytes(raw[-4:], "little"))
 

@@ -231,6 +231,14 @@ On a fresh Community receiver, release BOOT before powering on. Tap BOOT to cycl
 
 The menu closes after 30 seconds of inactivity. Leaving a preview without saving restores the stored value. A comparison request or active update interrupts the menu. A press that began before the new screen appeared cannot confirm it. Language and brightness are also configurable from the app. Sleep timers are unavailable on this model.
 
+The onboard RGB status light shows ready or waiting (blue), pairing (violet),
+an active link awaiting packets (cyan), linked receive activity (green),
+firmware update progress (amber), or an error (red). The status light stays
+dim and uses steady colours. Switch it off in Lanephase Receiver Settings
+when the connected receiver advertises RGB support, or omit it with
+`CONFIG_LP_WAVESHARE_147_STATUS_LIGHT=n`. The indicator uses the onboard
+WS2812B on GPIO8. [Waveshare board documentation](https://docs.waveshare.com/ESP32-C5-LCD-1.47)
+
 ### Receiver display and touch
 
 The Waveshare board profile enables the Lanephase UI. It renders boot,
@@ -320,6 +328,17 @@ fragment, including waits before driver handoff. Stale jobs return
 `ESP_ERR_TIMEOUT`. Active or staged updates and in-flight TX requests are
 mutually exclusive. Lab firmware also caps residence by the remaining
 GeoNetworking lifetime and applies the separate DCC gate described below.
+
+USB and BLE share the TX pool, the transmit task and the DCC gate. A Lab host
+test drives both producers through the real input and transmit tasks on a
+virtual clock. It checks that each result returns only to its producer with
+the original request ID, that pool exhaustion rejects only the request that
+did not fit, that DCC wait codes count down with elapsed time and that the
+receiver profile is unchanged after the load. With `LP_TEST_TRACE_DIR` set,
+the test writes a JSON Lines trace that depends only on the build
+configuration and the virtual clock. CI runs it for the default, Lab and
+receive-only builds, repeats the run, requires identical traces and keeps
+them as the `firmware-host-traces` artifact.
 
 ## Feature parity
 

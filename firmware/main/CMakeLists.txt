@@ -32,7 +32,7 @@ endif()
 
 idf_component_register(
     SRCS "platform.c" "lp_ble.c" "update.c" "settings.c"
-    PRIV_REQUIRES efuse mbedtls app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_hw_support
+    PRIV_REQUIRES efuse mbedtls app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_driver_rmt esp_hw_support
     INCLUDE_DIRS "."
 )
 
@@ -109,6 +109,9 @@ if((CONFIG_LP_BOARD_WAVESHARE_LCD_147 AND NOT lp_board STREQUAL "waveshare-c5-lc
 endif()
 if(CONFIG_LP_BOARD_WAVESHARE_TOUCH_169 OR CONFIG_LP_BOARD_WAVESHARE_LCD_147)
     target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_st7789.c)
+endif()
+if(CONFIG_LP_WAVESHARE_147_STATUS_LIGHT)
+    target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_status_light.c)
 endif()
 if(CONFIG_LP_UI)
     if(NOT CONFIG_LV_TXT_ENC_UTF8)

@@ -13,6 +13,11 @@ typedef struct {
     bool dcm;
 } lp_wifi_tx_rate_config_t;
 
+/* esp_wifi_80211_tx() documents 24..1500 bytes. The internal path below has
+ * no check of its own: a 1695-byte MPDU faults in the Wi-Fi ROM on ESP32-C5. */
+#define LP_WIFI_TX_MIN_BYTES 24
+#define LP_WIFI_TX_MAX_BYTES 1500
+
 /*
  * ESP-IDF does not expose an 802.11p raw-transmit API for ESP32-C5. This
  * adapter uses the same internal ebuf/HMAC path as the tx-enabled upstream

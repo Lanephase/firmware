@@ -1,6 +1,7 @@
 #include "lp_controls.h"
 #include "ui.h"
 #include "display.h"
+#include "status_light.h"
 #include "lp_ble.h"
 #include "../settings.h"
 
@@ -128,6 +129,9 @@ static lp_ui_state_t snapshot(void)
 
 bool lp_ui_has_display(void) { return atomic_load(&display_ready); }
 bool lp_ui_has_touch(void) { return atomic_load(&touch_ready); }
+bool lp_ui_has_status_light(void) {
+    return lp_ui_has_display() && ui.board.set_status_light != NULL;
+}
 bool lp_ui_has_input(void)
 {
     return lp_ui_has_touch() || (lp_ui_has_display() && ui.board.key_down != NULL);
@@ -1408,6 +1412,8 @@ static void refresh(lv_timer_t *timer)
             ui.dimmed = true;
         }
     }
+    if (ui.board.set_status_light)
+        ui.board.set_status_light(lp_status_light(base, ui.sleeping || !settings.status_light));
     char value[32];
     switch (screen) {
         case LP_SCREEN_PAIRING: {

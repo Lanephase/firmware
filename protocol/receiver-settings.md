@@ -1,5 +1,17 @@
 # Lanephase receiver settings v1
 
+The optional [version 2 characteristic](receiver-settings-extension.json)
+keeps the first 40 read bytes in the original layout, with protocol version 2.
+The next two bytes advertise and read optional controls, currently the RGB
+status light. The preferences write appends one boolean for this control.
+Both characteristics use the same owner check and revision counter. Version 1
+clients continue to read and set their existing preferences.
+
+Add a contract entry, firmware tests and an app control for each new setting.
+Gate the control on the receiver's reported capability. The app and firmware
+use shared wire examples and compare their contracts during bridge tests and
+when importing a firmware revision.
+
 The [wire schema and vectors](receiver-settings.json) and each board's
 [settings profile](../firmware/images.json) define the interface. The Apple
 client pins the wire codec and release verification key. The signed board

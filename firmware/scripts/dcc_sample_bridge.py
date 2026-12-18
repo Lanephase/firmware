@@ -75,7 +75,8 @@ def main():
                 busy_us = parse_busy_time(line)
                 if busy_us is None:
                     continue
-                frame = encode_sample(sequence, busy_us)
+                # A leading delimiter discards any partial record left on the receiver.
+                frame = b"\x00" + encode_sample(sequence, busy_us)
                 written = port.write(frame)
                 if written != len(frame):
                     raise OSError("USB serial write was incomplete")

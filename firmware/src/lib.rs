@@ -10,6 +10,8 @@ pub mod protocol;
 
 #[cfg(feature = "firmware")]
 mod runtime;
+#[cfg(feature = "firmware")]
+mod tx_timing;
 
 // This static library links into ESP-IDF; libc provides memcpy/memset and abort.
 // Host tests deliberately use the standard test harness instead.

@@ -1,4 +1,5 @@
 #include "tx_custom.h"
+#include "lp_tx_handoff.h"
 
 #include <stddef.h>
 #include "esp_timer.h"
@@ -93,6 +94,52 @@ extern esp_err_t ieee80211_post_hmac_tx(void *eb);
 extern uint32_t lp_rs_dcc_gate(uint32_t packet_len, int64_t now_us);
 #endif
 
+typedef struct {
+    const void *buffer;
+    uint32_t length;
+    bool system_sequence;
+    const lp_wifi_tx_rate_config_t *rate;
+    wifi_interface_t iface;
+    wifi_band_t band;
+    wifi_bandwidth_t bandwidth;
+} lp_tx_packet_t;
+
+static int32_t submit_to_driver(void *packet) {
+    const lp_tx_packet_t *job = packet;
+    lp_ebuf_t *eb = (lp_ebuf_t *)ic_ebuf_alloc(job->buffer, 1, job->length);
+    if (!eb) return ESP_ERR_NO_MEM;
+    lp_eb_txdesc_t *txdesc = eb->txdesc;
+    eb->data_length = 0;
+    eb->header_length = (uint16_t)job->length;
+    txdesc->flags |= 0x4000;
+    txdesc->sched = ic_get_default_sched();
+    wifi_phy_rate_t rate = job->rate->rate;
+    if (rate) {
+        txdesc->rate = (uint8_t)rate;
+    } else if (job->band != WIFI_BAND_5G) {
+        txdesc->rate = 0;
+    } else {
+        txdesc->rate = (uint8_t)WIFI_PHY_RATE_6M;
+    }
+
+    if (job->rate->phymode == WIFI_PHY_MODE_HE20) {
+        txdesc->flags |= 0x80000000;
+        txdesc->field_2f =
+            (uint8_t)((((uint32_t)job->rate->ersu + 6) & 0xf) << 3) |
+            (txdesc->field_2f & 0x87);
+        if (job->rate->dcm) txdesc->field_31 |= 0x80;
+    } else if (job->rate->phymode == WIFI_PHY_MODE_VHT20) {
+        txdesc->flags |= 0x1000000;
+    }
+    const uint32_t bw_is_bw40 = job->bandwidth == WIFI_BW40;
+    txdesc->field_8 = (bw_is_bw40 << 0xf) | (txdesc->field_8 & 0xffff7fff);
+    if (job->system_sequence) txdesc->flags |= 0x01;
+    txdesc->field_10 =
+        (txdesc->field_10 & 0xfff3ffff) | (((uint32_t)job->iface & WIFI_IF_MAX) << 0x12);
+    txdesc->field_14 = 0x100;
+    return ieee80211_post_hmac_tx(eb);
+}
+
 esp_err_t lp_wifi_80211_tx(
     wifi_interface_t ifx,
     const void *buffer,
@@ -103,64 +150,19 @@ esp_err_t lp_wifi_80211_tx(
     wifi_bandwidth_t bandwidth,
     int64_t expires_us
 ) {
-    if (buffer == NULL || len <= 0 || tx_rate_config == NULL) {
+    if (buffer == NULL || len < LP_WIFI_TX_MIN_BYTES || len > LP_WIFI_TX_MAX_BYTES ||
+        tx_rate_config == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
 
-    esp_err_t result = ESP_OK;
-    g_osi_funcs_p->_mutex_lock(g_wifi_global_lock);
-    /* Waiting on the binary driver's mutex consumes the same local budget.
-     * Check before buffer ownership passes to the private driver. The driver
-     * has no supported RF completion/deadline interface on this target. */
-    if (esp_timer_get_time() >= expires_us) {
-        g_osi_funcs_p->_mutex_unlock(g_wifi_global_lock);
-        return ESP_ERR_TIMEOUT;
-    }
+    lp_tx_packet_t job = { buffer, (uint32_t)len, en_sys_seq, tx_rate_config, ifx, band, bandwidth };
+    lp_tx_gate_t gate = NULL;
 #ifdef LP_LAB_DCC
-    /* Check DCC at the final handoff point under the same driver lock. A
-     * deferral returns through the existing result path without allocating or
-     * submitting a radio buffer. */
-    uint32_t dcc_status = lp_rs_dcc_gate((uint32_t)len, esp_timer_get_time());
-    if (dcc_status != 0) {
-        g_osi_funcs_p->_mutex_unlock(g_wifi_global_lock);
-        return (esp_err_t)dcc_status;
-    }
+    gate = lp_rs_dcc_gate;
 #endif
-    lp_ebuf_t *eb = (lp_ebuf_t *)ic_ebuf_alloc(buffer, 1, (uint32_t)len);
-    if (eb == NULL) {
-        result = ESP_ERR_NO_MEM;
-    } else {
-        lp_eb_txdesc_t *txdesc = eb->txdesc;
-        eb->data_length = 0;
-        eb->header_length = (uint16_t)len;
-        txdesc->flags |= 0x4000;
-        txdesc->sched = ic_get_default_sched();
-        wifi_phy_rate_t rate = tx_rate_config->rate;
-        if (rate) {
-            txdesc->rate = (uint8_t)rate;
-        } else if (band != WIFI_BAND_5G) {
-            txdesc->rate = 0;
-        } else {
-            txdesc->rate = (uint8_t)WIFI_PHY_RATE_6M;
-        }
-
-        if (tx_rate_config->phymode == WIFI_PHY_MODE_HE20) {
-            txdesc->flags |= 0x80000000;
-            txdesc->field_2f =
-                (uint8_t)((((uint32_t)tx_rate_config->ersu + 6) & 0xf) << 3) |
-                (txdesc->field_2f & 0x87);
-            if (tx_rate_config->dcm) txdesc->field_31 |= 0x80;
-        } else if (tx_rate_config->phymode == WIFI_PHY_MODE_VHT20) {
-            txdesc->flags |= 0x1000000;
-        }
-        const uint32_t bw_is_bw40 = bandwidth == WIFI_BW40;
-        txdesc->field_8 = (bw_is_bw40 << 0xf) | (txdesc->field_8 & 0xffff7fff);
-        if (en_sys_seq) txdesc->flags |= 0x01;
-        txdesc->field_10 =
-            (txdesc->field_10 & 0xfff3ffff) | (((uint32_t)ifx & WIFI_IF_MAX) << 0x12);
-        txdesc->field_14 = 0x100;
-        result = ieee80211_post_hmac_tx(eb);
-    }
+    g_osi_funcs_p->_mutex_lock(g_wifi_global_lock);
+    const esp_err_t result = lp_tx_handoff(esp_timer_get_time(), expires_us, job.length,
+                                           ESP_ERR_TIMEOUT, gate, submit_to_driver, &job);
     g_osi_funcs_p->_mutex_unlock(g_wifi_global_lock);
     return result;
 }

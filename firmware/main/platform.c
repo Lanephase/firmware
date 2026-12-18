@@ -48,6 +48,10 @@
 #define TAG "lp-rs"
 #define DECODED_MAX (32 + CONFIG_LP_MAX_PACKET_BYTES + 4)
 #define ENCODED_MAX (DECODED_MAX + DECODED_MAX / 254 + 2)
+/* The IDF ISR drains the USB FIFO into this ring buffer and drops a packet that
+ * does not fit, without NAKing the host. Hold two complete records, so that a
+ * maximum-size request survives while the reader waits for an input chunk. */
+#define USB_RX_BUFFER (2 * ENCODED_MAX)
 #define USB_SLOTS 4
 #define CONTROL_RESERVE 2
 #define RADIO_QUEUE_CAPACITY 1
@@ -428,7 +432,7 @@ static void reject_pending_ota(void) {
 }
 
 static esp_err_t start_drivers(void) {
-    usb_serial_jtag_driver_config_t usb = { .rx_buffer_size = 1024, .tx_buffer_size = ENCODED_MAX };
+    usb_serial_jtag_driver_config_t usb = { .rx_buffer_size = USB_RX_BUFFER, .tx_buffer_size = ENCODED_MAX };
     ESP_RETURN_ON_ERROR(usb_serial_jtag_driver_install(&usb), TAG, "USB");
 #if CONFIG_LP_LED_ENABLED
     const gpio_config_t led = { .pin_bit_mask = 1ULL << CONFIG_LP_LED_GPIO, .mode = GPIO_MODE_OUTPUT };

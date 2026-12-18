@@ -3,6 +3,7 @@
 use super::*;
 use std::future::Future;
 use std::pin::pin;
+use std::sync::atomic::AtomicI64;
 use std::task::{Context, Waker};
 
 pub(super) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
@@ -29,9 +30,41 @@ unsafe extern "C" fn stats(out: *mut PlatformStats) {
 extern "C" fn packets(count: u32) {
     PPS.store(count, Ordering::Relaxed);
 }
+/// Firmware clock in microseconds. Tests that move it restore `DEFAULT_NOW`.
+const DEFAULT_NOW: i64 = 100;
+static NOW: AtomicI64 = AtomicI64::new(DEFAULT_NOW);
 #[export_name = "esp_timer_get_time"]
 extern "C" fn time() -> i64 {
-    100
+    NOW.load(Ordering::Relaxed)
+}
+
+/// One `lp_platform_tx` call as the IDF radio worker would receive it.
+#[derive(Clone, Debug, PartialEq)]
+struct RadioJob {
+    bytes: Vec<u8>,
+    usb: bool,
+    epoch: u32,
+    expires_us: i64,
+}
+static RADIO_JOBS: std::sync::Mutex<Vec<RadioJob>> = std::sync::Mutex::new(Vec::new());
+#[export_name = "lp_platform_tx"]
+unsafe extern "C" fn radio_tx(
+    data: *const u8,
+    len: usize,
+    _system_sequence: bool,
+    _report: bool,
+    usb: bool,
+    epoch: u32,
+    expires_us: i64,
+) {
+    // SAFETY: the transmit task passes its leased packet, valid until TX_DONE.
+    let bytes = unsafe { core::slice::from_raw_parts(data, len) }.to_vec();
+    RADIO_JOBS.lock().unwrap().push(RadioJob {
+        bytes,
+        usb,
+        epoch,
+        expires_us,
+    });
 }
 #[export_name = "lp_platform_input_consumed"]
 extern "C" fn consumed() {}
@@ -319,4 +352,289 @@ fn dcc_diagnostics_query_replies_without_changing_gate_or_queueing_tx() {
     assert_eq!(dcc_telemetry::snapshot(100), before_snapshot);
     assert!(!TX_POOL.has_leases());
     assert!(!USB_INPUT.has_leases());
+}
+
+fn submit_record(id: u32, packet: &[u8]) -> Vec<u8> {
+    let mut raw = b"CTG1\x01\x02\x10\x00".to_vec();
+    raw.extend(id.to_le_bytes());
+    raw.extend((packet.len() as u16).to_le_bytes());
+    raw.extend(0u16.to_le_bytes());
+    raw.extend(packet);
+    record(&raw)
+}
+
+fn discover_record(id: u32) -> Vec<u8> {
+    let mut raw = b"CTG1\x01\x0d\x0c\x00".to_vec();
+    raw.extend(id.to_le_bytes());
+    record(&raw)
+}
+
+/// Decoded control replies as (USB, kind, request id, record).
+fn take_replies() -> Vec<(bool, u8, u32, Vec<u8>)> {
+    let mut decoded = Vec::new();
+    for (usb, bytes) in routing_tests::REPLIES.lock().unwrap().drain(..) {
+        let mut decoder = Decoder::new();
+        let records: Vec<Vec<u8>> = bytes
+            .iter()
+            .filter_map(|&byte| decoder.push(byte).map(<[u8]>::to_vec))
+            .collect();
+        assert_eq!(records.len(), 1, "one CTG1 record per reply");
+        let record = records.into_iter().next().unwrap();
+        let id = u32::from_le_bytes(record[8..12].try_into().unwrap());
+        decoded.push((usb, record[5], id, record));
+    }
+    decoded
+}
+
+fn result_status(record: &[u8]) -> i32 {
+    assert_eq!(record[5], wire::ctg1::RESULT);
+    i32::from_le_bytes(record[12..16].try_into().unwrap())
+}
+
+/// Writes a deterministic trace when LP_TEST_TRACE_DIR is set. Lines depend only on the
+/// build configuration and the virtual firmware clock, never on wall time.
+fn write_trace(name: &str, lines: &[String]) {
+    let Some(directory) = std::env::var_os("LP_TEST_TRACE_DIR") else {
+        return;
+    };
+    let header = format!(
+        "{{\"test\":\"{name}\",\"lab_dcc\":{},\"rx_only\":{},\"tx_pool\":{},\"max_packet\":{}}}",
+        config::LAB_DCC,
+        config::RX_ONLY,
+        config::TX_POOL,
+        MAX_PACKET
+    );
+    let mut text = header + "\n";
+    for line in lines {
+        text.push_str(line);
+        text.push('\n');
+    }
+    std::fs::create_dir_all(&directory).unwrap();
+    std::fs::write(
+        std::path::Path::new(&directory).join(format!("{name}.jsonl")),
+        text,
+    )
+    .unwrap();
+}
+
+fn trace_line(t_us: i64, usb: bool, id: u32, status: i32) -> String {
+    let transport = if usb { "usb" } else { "ble" };
+    let wait = match status as u32 {
+        code if code >> 16 == 0x0dcc => format!(",\"wait_ms\":{}", code & 0xffff),
+        _ => String::new(),
+    };
+    format!(
+        "{{\"t_us\":{t_us},\"transport\":\"{transport}\",\"id\":{id},\"status\":{status}{wait}}}"
+    )
+}
+
+/// USB and BLE producers share the TX pool, the transmit task and the DCC gate.
+/// Every reply must reach only its producer with the original request id. Deferral
+/// codes must count down with elapsed firmware time, and pool exhaustion must reject
+/// only the request that did not fit. Capability replies keep the receiver profile.
+#[test]
+fn shared_tx_load_from_usb_and_ble_correlates_ids_waits_and_pressure() {
+    let _guard = SERIAL.lock().unwrap();
+    const TRACE: &str = "shared-tx-load";
+    if !config::LAB_DCC || config::RX_ONLY {
+        write_trace(
+            TRACE,
+            &["{\"skipped\":\"no Lab DCC transmit path\"}".to_string()],
+        );
+        return;
+    }
+    const BLE: u32 = 42;
+    let mut trace = Vec::new();
+    const T0: i64 = 2_000_000;
+    let mut packet = vec![0u8; 100];
+    packet[0] = 0x08;
+    packet[24..32].copy_from_slice(&[0xaa, 0xaa, 0x03, 0, 0, 0, 0x89, 0x47]);
+    packet[32..36].copy_from_slice(&[0x11, 0, 0x05, 1]); // SHB, one-second lifetime.
+
+    NOW.store(T0, Ordering::Relaxed);
+    DCC_STATE.lock(|state| *state.borrow_mut() = crate::dcc::Gate::new());
+    routing_tests::REPLIES.lock().unwrap().clear();
+    RADIO_JOBS.lock().unwrap().clear();
+    let mut cx = Context::from_waker(Waker::noop());
+    let mut usb = pin!(__input_task(true));
+    let mut ble = pin!(__input_task(false));
+    let mut transmit = pin!(__transmit_task());
+    let feed = |bytes: &[u8], from_usb: bool| unsafe {
+        lp_rs_input(
+            bytes.as_ptr(),
+            bytes.len(),
+            from_usb,
+            if from_usb { 0 } else { BLE },
+        )
+    };
+
+    // Profile before any load, from both producers.
+    assert!(feed(&discover_record(900), true));
+    assert!(usb.as_mut().poll(&mut cx).is_pending());
+    assert!(feed(&discover_record(901), false));
+    assert!(ble.as_mut().poll(&mut cx).is_pending());
+    let idle = take_replies();
+    assert_eq!(idle.len(), 2);
+
+    // Fill the pool: USB takes all but one slot, BLE the last; one more BLE submit overflows.
+    let usb_ids: Vec<u32> = (1..config::TX_POOL as u32).collect();
+    for &id in &usb_ids {
+        assert!(feed(&submit_record(id, &packet), true));
+        assert!(usb.as_mut().poll(&mut cx).is_pending());
+    }
+    for id in [101, 102] {
+        assert!(feed(&submit_record(id, &packet), false));
+        assert!(ble.as_mut().poll(&mut cx).is_pending());
+    }
+    // The receiver reports busy on both transports while TX leases are held.
+    assert!(feed(&discover_record(902), true));
+    assert!(usb.as_mut().poll(&mut cx).is_pending());
+    assert!(feed(&discover_record(903), false));
+    assert!(ble.as_mut().poll(&mut cx).is_pending());
+    let pressure = take_replies();
+    assert_eq!(pressure.len(), 3);
+    assert_eq!(&pressure[0].0, &false);
+    assert_eq!(
+        (pressure[0].2, result_status(&pressure[0].3)),
+        (102, wire::NO_MEM)
+    );
+    trace.push(trace_line(0, false, 102, wire::NO_MEM));
+    let busy = [&pressure[1], &pressure[2]];
+    assert_eq!(
+        (busy[0].0, busy[0].2, busy[1].0, busy[1].2),
+        (true, 902, false, 903)
+    );
+    let field = |record: &[u8], offset: usize| {
+        u32::from_le_bytes(record[offset..offset + 4].try_into().unwrap())
+    };
+    for (index, reply) in busy.iter().enumerate() {
+        let before = &idle[index].3;
+        assert_eq!(reply.1, wire::ctg1::CAPABILITIES);
+        assert_eq!(
+            reply.3[wire::ctg1::OFFSET_PROFILE],
+            before[wire::ctg1::OFFSET_PROFILE]
+        );
+        assert_eq!(
+            field(&reply.3, wire::ctg1::OFFSET_COMPILED),
+            field(before, wire::ctg1::OFFSET_COMPILED)
+        );
+        assert_ne!(
+            field(before, wire::ctg1::OFFSET_ALLOWED) & wire::ctg1::FEATURE_LAB,
+            0
+        );
+        assert_eq!(
+            field(&reply.3, wire::ctg1::OFFSET_ALLOWED) & wire::ctg1::FEATURE_LAB,
+            0
+        );
+    }
+
+    // Radio worker: the same order as lp_tx_handoff, with the real DCC gate.
+    let mut expected = std::collections::BTreeMap::new();
+    let mut waits = Vec::new();
+    let mut driver_calls = 0;
+    let mut open_us: Option<i64> = None;
+    let mut work = |now: i64, job: RadioJob| -> i32 {
+        assert_eq!(
+            job.expires_us,
+            T0 + 1_000_000,
+            "residence starts at the first byte"
+        );
+        let status = if now >= job.expires_us {
+            wire::TIMEOUT
+        } else {
+            lp_rs_dcc_gate(job.bytes.len() as u32, now) as i32
+        };
+        // Independent expectation from the gate opening seen after the previous admission.
+        let model = match open_us {
+            _ if now >= job.expires_us => wire::TIMEOUT,
+            Some(open) if now < open => {
+                let wait = ((open - now + 999) / 1_000).clamp(1, 1_000) as i32;
+                waits.push(wait);
+                0x0dcc_0000 | wait
+            }
+            _ => wire::OK,
+        };
+        assert_eq!(status, model);
+        if status == wire::OK {
+            driver_calls += 1;
+            open_us = DCC_STATE.lock(|state| state.borrow().snapshot().gate_open_us);
+        }
+        status
+    };
+    let mut now = T0;
+    let jobs = usb_ids.len() + 1;
+    for step in 0..jobs {
+        assert!(transmit.as_mut().poll(&mut cx).is_pending());
+        let job = RADIO_JOBS.lock().unwrap().remove(0);
+        assert!(RADIO_JOBS.lock().unwrap().is_empty(), "one job at a time");
+        let origin_usb = step < usb_ids.len();
+        assert_eq!(
+            (job.usb, job.epoch),
+            (origin_usb, if origin_usb { 0 } else { BLE })
+        );
+        assert_eq!(job.bytes, packet);
+        let request = if origin_usb { usb_ids[step] } else { 101 };
+        let status = work(now, job);
+        trace.push(trace_line(now - T0, origin_usb, request, status));
+        expected.insert(request, (origin_usb, status));
+        lp_rs_tx_done(status, 0);
+        now += if step == 0 { 5_000 } else { 250_000 };
+        NOW.store(now, Ordering::Relaxed);
+    }
+    assert!(transmit.as_mut().poll(&mut cx).is_pending());
+    assert!(RADIO_JOBS.lock().unwrap().is_empty());
+    assert!(!TX_POOL.has_leases());
+
+    let results = take_replies();
+    assert_eq!(results.len(), expected.len());
+    for (from_usb, kind, id, record) in &results {
+        assert_eq!(*kind, wire::ctg1::RESULT);
+        assert_eq!(
+            expected.remove(id),
+            Some((*from_usb, result_status(record))),
+            "id {id}"
+        );
+    }
+    assert!(expected.is_empty());
+    // The first request closes the gate. The next two meet it with waits that differ by
+    // exactly the 250 ms that elapsed between them.
+    assert!(waits.len() >= 2, "expected two deferrals, saw {waits:?}");
+    assert_eq!(waits[0] - waits[1], 250);
+
+    // The deferred BLE producer resubmits once the gate is open again.
+    now = open_us.unwrap().max(now) + 1_000;
+    NOW.store(now, Ordering::Relaxed);
+    assert!(feed(&submit_record(102, &packet), false));
+    assert!(ble.as_mut().poll(&mut cx).is_pending());
+    assert!(transmit.as_mut().poll(&mut cx).is_pending());
+    let job = RADIO_JOBS.lock().unwrap().remove(0);
+    assert_eq!(job.expires_us, now + 1_000_000);
+    let status = lp_rs_dcc_gate(job.bytes.len() as u32, now) as i32;
+    assert_eq!(status, wire::OK);
+    trace.push(trace_line(now - T0, false, 102, status));
+    driver_calls += 1;
+    lp_rs_tx_done(status, 0);
+    assert!(transmit.as_mut().poll(&mut cx).is_pending());
+    let resubmitted = take_replies();
+    assert_eq!(resubmitted.len(), 1);
+    assert_eq!((resubmitted[0].0, resubmitted[0].2), (false, 102));
+    assert_eq!(result_status(&resubmitted[0].3), wire::OK);
+    assert!(driver_calls >= 2);
+
+    // After the load the profile and the allowed features are back to the idle state.
+    assert!(feed(&discover_record(900), true));
+    assert!(usb.as_mut().poll(&mut cx).is_pending());
+    assert!(feed(&discover_record(901), false));
+    assert!(ble.as_mut().poll(&mut cx).is_pending());
+    let after = take_replies();
+    assert_eq!(after.len(), 2);
+    for (index, reply) in after.iter().enumerate() {
+        assert_eq!(reply.3, idle[index].3, "capabilities after load");
+    }
+
+    assert!(!TX_POOL.has_leases() && !USB_INPUT.has_leases() && !BLE_INPUT.has_leases());
+    DCC_STATE.lock(|state| *state.borrow_mut() = crate::dcc::Gate::new());
+    trace.push(format!("{{\"driver_calls\":{driver_calls}}}"));
+    write_trace(TRACE, &trace);
+    NOW.store(DEFAULT_NOW, Ordering::Relaxed);
 }
