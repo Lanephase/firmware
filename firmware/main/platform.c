@@ -385,10 +385,22 @@ void lp_platform_update_expire(void) { lp_update_expire(); }
 
 void lp_platform_ui_packets(uint32_t pps) { lp_settings_rate(pps); lp_ui_packets(pps); }
 
+/* Shortest 802.11 header the capture path accepts, and the bytes the
+ * ESP32-C5 receive path appends after the MPDU (see sniffer()). */
+#define LP_RX_MIN_MPDU 24
+#define LP_RX_C5_TRAILER 8
+
 static void sniffer(void *buf, wifi_promiscuous_pkt_type_t type) {
     const wifi_promiscuous_pkt_t *packet = buf;
     if (!packet || type == WIFI_PKT_MISC || packet->rx_ctrl.rx_state != 0) return;
-#if CONFIG_SOC_WIFI_HE_SUPPORT
+#if CONFIG_IDF_TARGET_ESP32C5
+    /* On the ESP32-C5, dump_len and sig_len both equal the MPDU plus 8 bytes:
+     * zero padding to a 4-byte boundary and a receive status word, measured
+     * over the air on two boards with the custom and the official TX path.
+     * Deliver the MPDU only. */
+    if (packet->rx_ctrl.dump_len < LP_RX_MIN_MPDU + LP_RX_C5_TRAILER) return;
+    size_t len = packet->rx_ctrl.dump_len - LP_RX_C5_TRAILER;
+#elif CONFIG_SOC_WIFI_HE_SUPPORT
     size_t len = packet->rx_ctrl.dump_len;
 #else
     if (packet->rx_ctrl.sig_len < 4) return;
