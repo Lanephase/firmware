@@ -150,7 +150,8 @@ esp_err_t lp_wifi_80211_tx(
     wifi_bandwidth_t bandwidth,
     int64_t expires_us
 ) {
-    if (buffer == NULL || len <= 0 || tx_rate_config == NULL) {
+    if (buffer == NULL || len < LP_WIFI_TX_MIN_BYTES || len > LP_WIFI_TX_MAX_BYTES ||
+        tx_rate_config == NULL) {
         return ESP_ERR_INVALID_ARG;
     }
 
