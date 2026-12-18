@@ -62,7 +62,8 @@ def decode_record(encoded):
 
 def exchange(port, request_id, operation, value=0, data=b""):
     packet = REQUEST.pack(b"CTG1", 1, 7, REQUEST.size, request_id, operation, value)
-    port.write(encode_record(packet + data))
+    # A leading delimiter discards any partial record left by an interrupted write.
+    port.write(b"\x00" + encode_record(packet + data))
     # Other CTG records, including capture and diagnostics, can arrive first.
     deadline = time.monotonic() + 15
     partial = bytearray()
