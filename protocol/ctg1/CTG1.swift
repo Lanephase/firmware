@@ -40,6 +40,10 @@ enum CTG1 {
   static let dccRequestHeader: UInt16 = 16
   static let dccSnapshot: UInt8 = 16
   static let dccSnapshotHeader: UInt16 = 92
+  static let dccSample: UInt8 = 64
+  static let dccSampleHeader: UInt16 = 16
+  static let ccaProbe: UInt8 = 65
+  static let ccaProbeHeader: UInt16 = 40
   static let featureCapture: UInt32 = 1
   static let featureStatistics: UInt32 = 2
   static let featureLab: UInt32 = 4
@@ -124,5 +128,26 @@ enum CTG1 {
   static let slot8: UInt32 = 4_063_232
   static let layout16: UInt32 = 272
   static let slot16: UInt32 = 8_257_536
+  static let credentialOpStatus: UInt8 = 0
+  static let credentialOpCreate: UInt8 = 1
+  static let credentialOpRead: UInt8 = 2
+  static let credentialOpInstall: UInt8 = 3
+  static let credentialOpProve: UInt8 = 4
+  static let credentialOpCertificates: UInt8 = 5
+  static let credentialOpRemove: UInt8 = 6
+  static let credentialOpRotate: UInt8 = 7
+  static let credentialStatusOk: UInt8 = 0
+  static let credentialStatusSession: UInt8 = 1
+  static let credentialStatusMissing: UInt8 = 2
+  static let credentialStatusExists: UInt8 = 3
+  static let credentialStatusInvalid: UInt8 = 4
+  static let credentialStatusStorage: UInt8 = 5
+  static let credentialStatusCrypto: UInt8 = 6
+  static let credentialStatusExpired: UInt8 = 7
+  static let credentialStatusUnsupported: UInt8 = 8
+  static let updateOpBegin: UInt8 = 1
+  static let updateOpWrite: UInt8 = 2
+  static let updateOpFinish: UInt8 = 3
+  static let updateOpCancel: UInt8 = 4
   static let credentialLengths = [0, 97, 32, 192, 72, 32, 32, 32]
 }

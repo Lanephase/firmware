@@ -53,7 +53,6 @@
  * maximum-size request survives while the reader waits for an input chunk. */
 #define USB_RX_BUFFER (2 * ENCODED_MAX)
 #define USB_SLOTS 4
-#define CONTROL_RESERVE 2
 #define RADIO_QUEUE_CAPACITY 1
 #define LP_EMIT_USB_DROPPED 0x01u
 #define LP_EMIT_BLE_DROPPED 0x02u
@@ -204,7 +203,7 @@ uint32_t lp_platform_emit(const uint8_t *data, size_t len, bool control, bool us
         uint8_t slot;
         /* Capture cannot consume the last two control-response buffers. Only
          * the single Embassy executor produces, so this capacity check is safe. */
-        if ((!control && uxQueueMessagesWaiting(usb_free) <= CONTROL_RESERVE) ||
+        if ((!control && uxQueueMessagesWaiting(usb_free) <= LP_OUTPUT_CONTROL_RESERVE) ||
             xQueueReceive(usb_free, &slot, 0) != pdTRUE) dropped |= LP_EMIT_USB_DROPPED;
         else {
             usb_slots[slot].len = len;

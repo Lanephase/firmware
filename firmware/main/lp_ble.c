@@ -1,4 +1,5 @@
 #include "lp_ble.h"
+#include "platform.h"
 #include "sdkconfig.h"
 #include "ui/ui.h"
 #include "settings.h"
@@ -26,6 +27,7 @@
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
+#include "lp_nvs.h"
 #include "nvs.h"
 #include "os/os_mbuf.h"
 #include "services/gap/ble_svc_gap.h"
@@ -43,7 +45,6 @@
 #define LP_BLE_MAX_WRITE_LEN \
     (LP_BLE_MAX_DECODED_LEN + LP_BLE_COBS_OVERHEAD(LP_BLE_MAX_DECODED_LEN) + 1u)
 #define LP_BLE_TX_QUEUE_DEPTH CONFIG_LP_BLE_OUTPUT_SLOTS
-#define LP_BLE_CONTROL_RESERVE 2u
 #define LP_BLE_NOTIFY_MAX 512u
 
 enum enrollment_mode {
@@ -64,7 +65,7 @@ typedef struct {
 /* ESP-IDF's NimBLE examples expose the persistent-store initializer this way. */
 void ble_store_config_init(void);
 
-/* UUID strings on Android:
+/* UUID strings as hosts see them:
  * service:  6e400001-b5a3-f393-e0a9-e50e24dcca9e
  * RX/write: 6e400002-b5a3-f393-e0a9-e50e24dcca9e
  * TX/notify:6e400003-b5a3-f393-e0a9-e50e24dcca9e
@@ -158,7 +159,7 @@ static void refresh_link_stats(uint16_t handle)
     /* Do not issue HCI LE Read PHY from GAP callbacks just for diagnostics.
      * On the ESP32-C5 this adds control traffic while Wi-Fi and a high-rate
      * notification stream are active and can contribute to supervision
-     * timeouts. Android already reports the negotiated PHY. Keep the
+     * timeouts. Hosts already report the negotiated PHY. Keep the
      * firmware-side PHY fields at 0 (unknown) until we have a passive source. */
 }
 
@@ -346,9 +347,9 @@ static enum enrollment_mode take_enrollment(void)
 static esp_err_t save_owner(const ble_addr_t *peer)
 {
     nvs_handle_t handle;
-    esp_err_t err = nvs_open("lp-owner", NVS_READWRITE, &handle);
+    esp_err_t err = nvs_open(LP_NVS_OWNER_NAMESPACE, NVS_READWRITE, &handle);
     if (err != ESP_OK) return err;
-    err = nvs_set_blob(handle, "peer-v1", peer, sizeof(*peer));
+    err = nvs_set_blob(handle, LP_NVS_OWNER_PEER, peer, sizeof(*peer));
     if (err == ESP_OK) err = nvs_commit(handle);
     nvs_close(handle);
     if (err == ESP_OK) {
@@ -361,10 +362,10 @@ static esp_err_t save_owner(const ble_addr_t *peer)
 static void load_owner(void)
 {
     nvs_handle_t handle;
-    esp_err_t err = nvs_open("lp-owner", NVS_READONLY, &handle);
+    esp_err_t err = nvs_open(LP_NVS_OWNER_NAMESPACE, NVS_READONLY, &handle);
     if (err == ESP_OK) {
         size_t length = sizeof(owner);
-        err = nvs_get_blob(handle, "peer-v1", &owner, &length);
+        err = nvs_get_blob(handle, LP_NVS_OWNER_PEER, &owner, &length);
         nvs_close(handle);
         if (err == ESP_OK) {
             owner_store_ready = length == sizeof(owner);
@@ -538,7 +539,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
          * when opening a new enrollment on display-enabled development units. */
         ble_hs_cfg.sm_mitm = display_passkey && mode != ENROLLMENT_CLOSED;
         if (mode == ENROLLMENT_OVER_USB) {
-            /* The USB enrollment client drives SMP with Android createBond()
+            /* The USB enrollment client drives SMP through the host's bonding call
              * and may be recovering a stale bond for a known peer. */
             enrollment_conn_handle = event->connect.conn_handle;
             publish_pairing();
@@ -791,7 +792,7 @@ static void tx_task(void *param)
 
         /* CTG1 is a byte stream, so one ATT notification may contain several
          * complete frames (and may split a large frame). Filling the MTU this
-         * way substantially reduces GATT/Android callback overhead for the
+         * way substantially reduces GATT and host callback overhead for the
          * common case of small CAM/SPATEM packets. */
         while (notify_len < chunk_max && have_slot) {
             slot = &tx_slots[slot_index];
@@ -983,7 +984,7 @@ static bool write_for_epoch(const uint8_t *data, size_t len, bool control, uint3
         handle == LP_BLE_INVALID_CONN_HANDLE || !lp_ble_session_ready(epoch)) return false;
 
     uint8_t slot_index;
-    if ((!control && uxQueueMessagesWaiting(tx_free_queue) <= LP_BLE_CONTROL_RESERVE) ||
+    if ((!control && uxQueueMessagesWaiting(tx_free_queue) <= LP_OUTPUT_CONTROL_RESERVE) ||
         xQueueReceive(tx_free_queue, &slot_index, 0) != pdTRUE) return false;
 
     ble_tx_slot_t *slot = &tx_slots[slot_index];

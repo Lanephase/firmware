@@ -3,6 +3,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Free output slots that USB and BLE keep for control records. */
+#define LP_OUTPUT_CONTROL_RESERVE 2u
+
 typedef struct {
     uint32_t uptime_ms;
     uint32_t usb_bytes_total;
