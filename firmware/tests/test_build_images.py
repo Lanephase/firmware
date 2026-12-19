@@ -70,29 +70,6 @@ class ImageMatrix(unittest.TestCase):
         settings = build_images.expected_settings(build_images.fragments(job))
         self.assertIn('# CONFIG_LP_LED_ENABLED is not set', settings)
 
-    def test_manifest_includes_offsets_and_lengths_from_flash_arguments(self):
-        job = build_images.plan(CATALOG, '1.0.0')[0]
-        with tempfile.TemporaryDirectory() as temp:
-            root = Path(temp)
-            build = root / 'build-release-lanephase-xiao-esp32c5'
-            build.mkdir()
-            (build / 'app.bin').write_bytes(b'app')
-            (build / 'boot.bin').write_bytes(b'boot')
-            (build / 'flasher_args.json').write_text(json.dumps({
-                'flash_files': {'0x20000': 'app.bin', '0x2000': 'boot.bin'}
-            }))
-            image = bytearray(0x20003)
-            image[0x2000:0x2004] = b'boot'
-            image[0x20000:] = b'app'
-            (root / job['file']).write_bytes(image)
-            with patch.object(build_images, 'ROOT', root):
-                manifest = build_images.manifest(CATALOG, [job], root, '1.0.0')
-            self.assertEqual(manifest['version'], '1.0.0')
-            self.assertEqual(manifest['images'][0]['segments'], [
-                {'offset': 0x2000, 'size': 4},
-                {'offset': 0x20000, 'size': 3},
-            ])
-
     def test_ignored_board_settings_are_detected(self):
         with tempfile.TemporaryDirectory() as temp:
             sdkconfig = Path(temp) / 'sdkconfig'

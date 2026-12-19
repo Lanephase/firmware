@@ -21,7 +21,6 @@
         "flags": 28
       },
       "flashMiB": 8,
-      "hintDE": "Kompaktmodul · 8 MB Flash",
       "name": "Seeed Studio XIAO ESP32-C5",
       "note": "",
       "experimental": false,
@@ -69,7 +68,6 @@
         "flags": 28
       },
       "flashMiB": 4,
-      "hintDE": "Externe Antenne vor dem Betrieb anschließen.",
       "name": "Waveshare ESP32-C5-Zero",
       "note": "Uses the external IPEX antenna. Connect an antenna before use.",
       "experimental": false,
@@ -123,7 +121,6 @@
         "flags": 127
       },
       "flashMiB": 16,
-      "hintDE": "1,69″ Touchdisplay · 16 MB Flash",
       "name": "Waveshare ESP32-C5-Touch-LCD-1.69",
       "note": "1.69″ touchscreen · 16 MB flash.",
       "experimental": false,
@@ -204,7 +201,6 @@
         "flags": 28
       },
       "flashMiB": 4,
-      "hintDE": "USB-C-Anschluss mit der Aufschrift USB verwenden.",
       "name": "joy-it SBC-ESP32-C5",
       "note": "Connect the USB-C port labelled USB, not the one labelled UART.",
       "experimental": true,
@@ -252,7 +248,6 @@
         "flags": 28
       },
       "flashMiB": 8,
-      "hintDE": "Internen USB-C-Anschluss des ESP32 verwenden.",
       "name": "OpenTrafficMap receiver node",
       "note": "Connect the ESP32's internal USB-C port, not the CH343 serial one.",
       "experimental": true,
@@ -306,7 +301,6 @@
         "flags": 61
       },
       "flashMiB": 4,
-      "hintDE": "1,47″ LCD · ohne Touch · 4 MB Flash",
       "name": "Waveshare ESP32-C5-LCD-1.47",
       "note": "1.47″ LCD · no touch · 4 MB flash",
       "experimental": true,

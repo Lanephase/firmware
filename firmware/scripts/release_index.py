@@ -1,4 +1,4 @@
-"""Offline release packaging and independent verification. Never creates a release."""
+"""Board catalog preview and independent release verification. Never creates a release."""
 import argparse
 import base64
 import hashlib
@@ -8,7 +8,6 @@ import re
 import subprocess
 import struct
 
-import profile_signing
 import variants
 import board_contract
 import ui_catalog
@@ -91,12 +90,6 @@ def validate(image, data, version):
         raise ValueError("ESP32-C5 application version or board mismatch")
 
 
-def asset(name):
-    if not re.fullmatch(r"[a-zA-Z0-9_-][a-zA-Z0-9._-]{0,180}\.bin", name):
-        raise ValueError("Invalid asset name")
-    return name
-
-
 def official_index_key(path):
     pinned = ROOT / "index-public.pem"
     if path == pinned:
@@ -111,114 +104,10 @@ def official_index_key(path):
 def verify(folder, public, tag):
     subprocess.run(["openssl", "pkeyutl", "-verify", "-rawin", "-pubin", "-inkey", public,
                     "-in", folder / INDEX, "-sigfile", folder / SIG], check=True)
-    index = json.loads((folder / INDEX).read_bytes())
-    if index.get("schema") == 3:
-        import lpfw
-        return lpfw.verify(folder, public, tag)
-    if not TAG.fullmatch(tag) or index["tag"] != tag or index["schema"] != 2 or not index["images"]:
-        raise ValueError("Wrong release identity")
-    expected = {INDEX, SIG}
-    ids = {i["board"] for i in index["images"]}
-    if index["boards"] != [b for b in catalog() if b["id"] in ids] or len(ids) != len(index["boards"]):
-        raise ValueError("Unexpected board set")
-    for image in index["images"]:
-        name = asset(image["file"])
-        if name in expected:
-            raise ValueError("Duplicate image")
-        expected.add(name)
-        validate(image, (folder / name).read_bytes(), tag[1:])
-    if official_index_key(public):
-        verify_signers(index, folder)
-    for board in ids:
-        modes = {i["mode"]: i for i in index["images"] if i["board"] == board}
-        if len(modes) != sum(i["board"] == board for i in index["images"]):
-            raise ValueError("Duplicate board image mode")
-        if "open-ota" in modes or "open-recovery" in modes:
-            if not {"open-ota", "open-recovery"} <= modes.keys():
-                raise ValueError("Open OTA requires its signed initial installation")
-            initial = (folder / modes["open-recovery"]["file"]).read_bytes()
-            if initial[0x20000:] != (folder / modes["open-ota"]["file"]).read_bytes():
-                raise ValueError("Open OTA and initial installation differ")
-    if any(p.is_symlink() for p in folder.iterdir()) or {p.name for p in folder.iterdir()} != expected:
-        raise ValueError("Unexpected files in release directory")
-
-
-def verify_signers(index, folder):
-    for image in index["images"]:
-        for profile, mode in profile_signing.PROFILES.items():
-            if image["mode"] == mode:
-                profile_signing.verify_app(profile, folder / image["file"])
-
-
-def package(args):
-    manifest = json.loads((args.source / "firmware-manifest.json").read_bytes())
-    tag = "v" + manifest["version"]
-    if not TAG.fullmatch(tag) or manifest["schema"] != 1:
-        raise ValueError("Use a stable release version")
-    boards = [b for b in catalog() if b["id"] in args.board]
-    if len(boards) != len(args.board):
-        raise ValueError("Unknown or duplicate board")
-    images = []
-    args.out.mkdir(exist_ok=False)
-    for board in args.board:
-        if official_index_key(args.public):
-            from build_images import require_release_board
-            require_release_board(board)
-        jobs = [i for i in manifest["images"] if i["board"] == board]
-        if not jobs:
-            raise ValueError("Missing recovery image")
-        if args.open_ota:
-            path = args.open_ota / (board + ".bin")
-            subprocess.run(["espsecure", "verify-signature", "--version", "2",
-                            "--keyfile", args.open_ota_public, path], check=True)
-            signed = path.read_bytes()
-            ota_name = f"lanephase-{board}-{tag}-open-ota.bin"
-            ota = dict(board=board, chip="esp32c5", mode="open-ota", file=ota_name,
-                       size=len(signed), sha256=hashlib.sha256(signed).hexdigest())
-            validate(ota, signed, tag[1:])
-            with (args.out / ota_name).open("xb") as target:
-                target.write(signed)
-            images.append(ota)
-        for job in jobs:
-            name = asset(job["file"])
-            data = (args.source / name).read_bytes()
-            image = dict(job, mode="recovery")
-            if args.open_ota:
-                app = data[0x20000:]
-                padded = app + b"\xff" * (-len(app) % 4096)
-                if (len(jobs) != 1 or len(data) != job["size"]
-                        or hashlib.sha256(data).hexdigest() != job["sha256"]
-                        or signed[:-4096] != padded):
-                    raise ValueError("Signed application differs from open board build")
-                data = data[:0x20000] + signed
-                image.update(mode="open-recovery", size=len(data), sha256=hashlib.sha256(data).hexdigest())
-                image["segments"][-1]["size"] = len(signed)
-            validate(image, data, tag[1:])
-            with (args.out / name).open("xb") as target:
-                target.write(data)
-            images.append(image)
-        if args.ota:
-            path = args.ota / (board + ".bin")
-            subprocess.run(["espsecure", "verify-signature", "--version", "2",
-                            "--keyfile", args.ota_public, path], check=True)
-            data = path.read_bytes()
-            name = f"lanephase-{board}-{tag}-ota.bin"
-            image = dict(board=board, chip="esp32c5", mode="ota", file=name,
-                         size=len(data), sha256=hashlib.sha256(data).hexdigest())
-            validate(image, data, tag[1:])
-            with (args.out / name).open("xb") as target:
-                target.write(data)
-            images.append(image)
-    index = dict(schema=2, tag=tag, boards=boards, images=images)
-    (args.out / INDEX).write_bytes(json.dumps(index, sort_keys=True).encode())
-    if official_index_key(args.public):
-        verify_signers(index, args.out)
-    if args.fnox:
-        (args.out / SIG).write_bytes(profile_signing.sign_index(args.out / INDEX))
-    else:
-        subprocess.run(["openssl", "pkeyutl", "-sign", "-rawin", "-inkey", args.private,
-                        "-in", args.out / INDEX, "-out", args.out / SIG], check=True)
-    verify(args.out, args.public, tag)
+    if json.loads((folder / INDEX).read_bytes()).get("schema") != 3:
+        raise ValueError("Expected an LPFW release index (schema 3)")
+    import lpfw
+    return lpfw.verify(folder, public, tag)
 
 
 if __name__ == "__main__":
@@ -226,16 +115,6 @@ if __name__ == "__main__":
     sub = cli.add_subparsers(dest="action", required=True)
     preview = sub.add_parser("preview")
     preview.add_argument("output", type=Path)
-    pack = sub.add_parser("package")
-    signer = pack.add_mutually_exclusive_group(required=True)
-    signer.add_argument("--private", type=Path)
-    signer.add_argument("--fnox", action="store_true", help="Use pinned Lanephase keys on a trusted host")
-    pack.add_argument("--public", type=Path)
-    for key in ["source", "out", "ota", "ota-public"]:
-        pack.add_argument("--" + key, type=Path, required=not key.startswith("ota"))
-    pack.add_argument("--open-ota", type=Path)
-    pack.add_argument("--open-ota-public", type=Path)
-    pack.add_argument("--board", action="append", required=True)
     check = sub.add_parser("verify")
     check.add_argument("folder", type=Path)
     check.add_argument("--tag", required=True)
@@ -243,21 +122,5 @@ if __name__ == "__main__":
     options = cli.parse_args()
     if options.action == "preview":
         options.output.write_bytes(json.dumps(catalog()).encode())
-    elif options.action == "verify":
-        verify(options.folder, options.public, options.tag)
     else:
-        if options.fnox:
-            if any([options.public, options.open_ota_public, options.ota_public]):
-                cli.error("--fnox uses the repository public keys")
-            options.public = ROOT / "index-public.pem"
-            if options.open_ota:
-                options.open_ota_public = profile_signing.public("community")
-            if options.ota:
-                options.ota_public = profile_signing.public("production")
-        elif not options.public:
-            cli.error("--private requires --public")
-        if bool(options.ota) != bool(options.ota_public):
-            cli.error("--ota and --ota-public must be supplied together")
-        if bool(options.open_ota) != bool(options.open_ota_public):
-            cli.error("--open-ota and --open-ota-public must be supplied together")
-        package(options)
+        verify(options.folder, options.public, options.tag)
