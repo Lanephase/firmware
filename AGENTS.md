@@ -1,7 +1,7 @@
-# Versioning
+# Versioning and workflow
 
-* For each new feature, increase the minor version
-* For each bugfix, increase the fix version
+* Follow [CONTRIBUTING.md](CONTRIBUTING.md). Release Please proposes versions; do not bump them by hand in feature changes.
+* Keep each fact in one place: boards in `firmware/images.json` and [docs/BOARDS.md](docs/BOARDS.md), wire layouts in `protocol/`, build details in `firmware/README.md`.
 
 # Receiver settings
 

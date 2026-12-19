@@ -13,11 +13,18 @@ currently enabled. The full catalog stays available for local board previews.
 CI uses `--ci-all-boards` for unsigned inputs and disposable test keys only.
 Eligibility never replaces the required physical qualification report.
 
+Only enabled boards with packaged images enter the signed release index. The
+switch takes effect in newly generated releases and does not revoke earlier
+signatures. The catalog supplies manufacturer, product URL, chip, flash
+capacity, optional display specifications, settings capabilities and localized
+hints. The generator embeds `artwork/<id>.png` in the index and in the signed
+package. Retailer offers are regional and served separately.
+
 ## OTA qualification
 
 Signed BLE OTA was integrated in [PR #5](https://github.com/Lanephase/firmware/pull/5).
 The software checks already exercised test-key signing and tamper rejection,
-update state transitions, and all five ESP32-C5 board builds.
+update state transitions, and the builds of all catalog boards.
 
 Before publishing firmware images, record the board revision and exact
 candidate commit, then complete these acceptance checks:
@@ -127,7 +134,7 @@ Review the source correspondence and release evidence before publication.
 CI uses disposable keys and never distributes its test packages.
 
 To update artwork, regenerate the SVG and PNG files with
-`python3 artwork/render.py` and librsvg. Export the offline catalog with
+`python3 artwork/render.py` and librsvg. Refresh the app's offline catalog with
 `python3 scripts/release_index.py preview /path/to/App/Resources/FirmwareBoards.json`.
 
 
