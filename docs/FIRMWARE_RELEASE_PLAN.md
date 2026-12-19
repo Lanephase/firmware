@@ -8,8 +8,8 @@ qualification the workflow runs in pull-request-only mode.
 
 Set `releaseEnabled` in `firmware/images.json` for each board. Only a literal
 JSON `true` qualifies a board for release builds, official signing, packaging
-and upload verification. Only the Waveshare ESP32-C5-Touch-LCD-1.69 is
-currently enabled. The full catalog stays available for local board previews.
+and upload verification. The Waveshare ESP32-C5-Touch-LCD-1.69 and
+ESP32-C5-LCD-1.47 are currently enabled. The full catalog stays available for local board previews.
 CI uses `--ci-all-boards` for unsigned inputs and disposable test keys only.
 Eligibility never replaces the required physical qualification report.
 
