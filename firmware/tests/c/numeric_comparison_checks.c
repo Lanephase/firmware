@@ -1,0 +1,30 @@
+int main(void) {
+    pending_comparison = 42;
+    now = 29999;
+    on_enrollment_timeout(NULL);
+    assert(enrollment_timer == 1 && !expired);
+    comparison_reply = 41 * 2 + 1;
+    on_comparison(NULL);
+    assert(!calls && pending_comparison == 42);
+    conn_handle = 8;
+    comparison_reply = 85;
+    on_comparison(NULL);
+    assert(!calls);
+    conn_handle = 7;
+    comparison_reply = 84;
+    on_comparison(NULL);
+    assert(calls == 1 && !result && cancelled && !comparison_approved);
+    pending_comparison = 43;
+    now = 30000;
+    comparison_reply = 87;
+    on_comparison(NULL);
+    assert(expired && calls == 1 && !comparison_approved);
+    pending_comparison = 44;
+    now = 0;
+    comparison_reply = 89;
+    on_comparison(NULL);
+    assert(calls == 2 && result && comparison_approved && published == 1);
+    comparison_reply = 89;
+    on_comparison(NULL);
+    assert(calls == 2);
+}

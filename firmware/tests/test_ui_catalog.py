@@ -8,6 +8,8 @@ import sys
 import tempfile
 import unittest
 
+C_SOURCES = Path(__file__).resolve().parent / "c"
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -56,17 +58,7 @@ class CatalogTests(unittest.TestCase):
         table = (self.root / "tables/languages.inc").read_text()
         self.assertIn('{ 17, "af" }', table)
         self.assertIn("Afrikaans", (self.root / "tables/translations.inc").read_text())
-        (self.root / "test.c").write_text("""
-#include "model.h"
-#include <assert.h>
-int main(void) {
-    assert(lp_language_decode((const uint8_t *)"af") == 17);
-    assert(lp_language_index(17) == 2);
-    assert(lp_language_at(2) == 17);
-    assert(lp_language_index(3) == -1);
-    assert(lp_language_at(3) == LP_LANG_UNSET);
-}
-""")
+        (self.root / "test.c").write_text((C_SOURCES / "ui_catalog.c").read_text())
         subprocess.run(["cc", "-I", "tables", "-I", str(ROOT / "main/ui"),
                         "test.c", str(ROOT / "main/ui/model.c"), "-o", "test"],
                        cwd=self.root, check=True)
