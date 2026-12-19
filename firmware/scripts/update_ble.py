@@ -88,7 +88,7 @@ async def run(device, image):
     try:
         receiver = await BleakScanner.find_device_by_address(device, service_uuids=[SERVICE])
         if receiver is None:
-            raise OSError("Receiver not found. Use its assigned address or macOS Bluetooth UUID.")
+            raise OSError("Receiver not found. Use its address or the UUID the host assigned.")
         async with BleakClient(receiver, services=[SERVICE]) as client:
             await update(client, image)
     except BleakError as error:
@@ -97,7 +97,7 @@ async def run(device, image):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("device", help="enrolled receiver BLE address or macOS Bluetooth UUID")
+    parser.add_argument("device", help="enrolled receiver BLE address or host-assigned Bluetooth UUID")
     parser.add_argument("image", type=Path, help="Secure Boot v2 signed ESP application")
     args = parser.parse_args()
     try:

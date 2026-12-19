@@ -433,7 +433,7 @@ fn header(kind: u8, len: u16) -> [u8; 8] {
     ]
 }
 
-/// Runtime facts, independent of the Apple client and marketing version.
+/// Runtime facts, independent of any client and of the marketing version.
 #[derive(Clone, Copy, Default)]
 pub struct Discovery {
     pub profile: u8,

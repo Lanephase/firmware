@@ -13,7 +13,7 @@ use shared wire examples and compare their contracts during bridge tests and
 when importing a firmware revision.
 
 The [wire schema and vectors](receiver-settings.json) and each board's
-[settings profile](../firmware/images.json) define the interface. The Apple
+[settings profile](../firmware/images.json) define the interface. A
 client pins the wire codec and release verification key. The signed board
 catalog supplies the model-specific data. Device capabilities further
 restrict access at runtime.
@@ -79,13 +79,13 @@ after dimming or sleep wakes the backlight without selecting a control.
 
 Use each signed language record’s explicit ID, independent of list order. Zero denotes
 an unconfigured receiver. Do not renumber IDs. Automatic mode follows the
-effective Apple app language when the receiver is queried. Portuguese uses
+effective client language when the receiver is queried. Portuguese uses
 the Portugal localization. Manual mode persists across reconnection.
 
 The rate at offset 12 counts captures per second. The six counters at offset
 16 count queued frames since boot, modulo 2^32. They are sampled independently.
 Classification uses frame headers and service IDs. It also reads the bounded
-inline signed-data envelope the app uses for its reference MAPEM and SPATEM
+inline signed-data envelope of the reference MAPEM and SPATEM
 captures, without checking the signature. Encrypted, detached and unrecognized
 frames count as other. This is diagnostic information, not ASN.1 validation
 or proof of message authenticity.
@@ -95,8 +95,8 @@ or proof of message authenticity.
 Both interfaces require confirmation. Restart keeps settings. Forget removes
 the board's BLE pairing and restarts. Factory reset additionally clears the
 display preferences and the local Lab vault. It does not roll back firmware,
-erase the entire flash, alter eFuses or remove data on Apple devices. Remove
-the old pairing in Apple Bluetooth settings if needed. The reset marker is
+erase the entire flash, alter eFuses or remove data on the client. Remove
+the old pairing in the client's Bluetooth settings if needed. The reset marker is
 committed before reboot and cleared only after bond cleanup succeeds. Never
 automatically repeat a command after a lost connection.
 

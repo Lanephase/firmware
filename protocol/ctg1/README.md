@@ -6,8 +6,8 @@ After an intentional change run `python3 protocol/ctg1/generate.py` from the rep
 Commit all generated files together and run `bash protocol/ctg1/check.sh`.
 The 16 lines of vectors.hex are fixed COBS records in type order including the trailing
 delimiter. They are independent of the generator. Update them only for a reviewed wire change.
-The public tests require Python 3, Rust and Swift 6, without Apple frameworks.
-The private app tests pin this source by commit and digest and include an older Rust parser.
+The public tests require Python 3, Rust and Swift 6 (no platform frameworks).
+The private client tests pin this source by commit and digest and include an older Rust parser.
 
 Profile 0 is development. Since firmware 0.11.0 profile 1 uses software-verified signed OTA with the board hash derived from `open:<board-id>` (Community) or `lab:<board-id>` (Lab).
 Profile 2 requires Secure Boot. Profiles 1 and 2 can advertise OTA. Neither exposes development credentials.
@@ -133,7 +133,7 @@ DCC diagnostics on Lab builds. Bits 7 and 8 describe [unicast TX reports](#lab-u
 enable a feature. RX-only builds must clear bit 2 in both masks. The authority
 for each operation remains in the firmware, including all existing owner,
 pairing, update and profile checks. Never add authorization based solely on
-the capability mask. No capability identifies an Apple purchase.
+the capability mask. No capability identifies a purchase.
 
 Use a separate discovery timeout. A legacy timeout must not trigger the OTA
 timeout path or disconnect a working receiver. Bind the response to the

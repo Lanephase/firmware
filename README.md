@@ -34,20 +34,13 @@ Touch LCD, the receiver also shows pairing and connection status on its own scre
 > development build includes laboratory transmission support. Choose the
 > `rx-only` variant below for capture work.
 
-## The Lanephase app
+## Clients
 
-**Coming soon to TestFlight.** [Lanephase](https://lanephase.cc) is a separate
-native app for iPhone, iPad, Mac and Apple Vision Pro. Its 15-minute Hannover
-simulation lets you explore moving vehicles, changing signal phases and
-traffic events without connecting a receiver.
-
-<p align="center">
-  <a href="docs/media/hannover-map.png"><img src="docs/media/hannover-map.png" width="285" alt="Lanephase map of central Hannover with a simulated queue on Leibnizufer and an amber signal at Opernplatz"></a>
-  &nbsp;&nbsp;
-  <a href="docs/media/nearby.png"><img src="docs/media/nearby.png" width="285" alt="Lanephase Nearby view listing stations and their reported messages in the Hannover simulation"></a>
-</p>
-
-<p align="center"><em>iPhone Simulator · Synthetic data in Hannover · Map and nearby stations</em></p>
+Clients connect to the receiver over USB or Bluetooth, display what it
+receives and install signed firmware updates. Available clients, downloads
+and their documentation are listed on [lanephase.cc](https://lanephase.cc).
+This repository specifies the receiver side of that connection in
+[protocol/](protocol/).
 
 ## Choose a board
 
@@ -131,8 +124,9 @@ management and a signed update workflow. The original CTG1 framing remains
 the basis of the host connection.
 
 The firmware is distributed under the [GNU General Public License v3.0](LICENSE).
-The proprietary Apple app is developed separately. This repository contains
-the receiver firmware, build tools, tests and documentation.
+Clients are developed separately, see [lanephase.cc](https://lanephase.cc).
+This repository contains the receiver firmware, build tools, tests and
+documentation.
 
 [Contributing](CONTRIBUTING.md) · [Report a security issue](SECURITY.md) ·
 [Lanephase website](https://lanephase.cc)

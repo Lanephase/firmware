@@ -1,6 +1,6 @@
 use lanephase_firmware::protocol::*;
 
-// Independent wire oracle follows the original Android CtgFrameEncoder: build a decoded
+// Independent wire oracle follows the original upstream host CtgFrameEncoder: build a decoded
 // little-endian record, append CRC-32, then COBS encode. It never generates or
 // modifies an over-the-air 802.11 packet.
 fn bitwise_crc(bytes: &[u8]) -> u32 {

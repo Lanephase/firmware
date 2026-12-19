@@ -127,7 +127,7 @@ traffic signing, authorization service or general signer is exposed.
 
 After an interrupted create or rotation, reconnect and inspect the state before
 issuing certificates. Never retry a mutation automatically. Remove the lab
-identity with the original Apple device before changing owners. A lost wrapping
+identity with the original owner's client before changing owners. A lost wrapping
 key cannot be recovered from exported JSON; recovery then needs a controlled
 physical reset of lab storage. Erasing all NVS also removes unrelated settings
 and bonds, and never happens automatically.
