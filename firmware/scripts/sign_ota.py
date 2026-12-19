@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from update_usb import MAX_APP_SIZE, read_signed_image
+from ota_image import MAX_APP_SIZE, read_signed_image
 
 
 def main():

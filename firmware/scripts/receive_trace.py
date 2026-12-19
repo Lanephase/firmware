@@ -6,9 +6,8 @@ from pathlib import Path
 import struct
 import sys
 import time
-import zlib
 
-from monitor_stats import cobs_decode
+import ctg1
 
 
 def record(source, pcap, metadata, seconds=0):
@@ -34,19 +33,20 @@ def record(source, pcap, metadata, seconds=0):
                 if not encoded:
                     continue
                 try:
-                    frame = cobs_decode(encoded)
+                    data = ctg1.cobs_decode(encoded)
                 except ValueError:
                     stats["bad_cobs"] += 1
                     continue
-                if frame[:8] != b"CTG1\x01\x01\x20\0":
+                if not ctg1.is_type(data, "capture"):
                     stats["other_records"] += 1
                     continue
-                if len(frame) < 36 or zlib.crc32(frame[:-4]) != int.from_bytes(frame[-4:], "little"):
+                frame = ctg1.unseal(data)
+                if frame is None or len(frame) < ctg1.HEADERS["capture"]:
                     stats["bad_crc"] += 1
                     continue
                 seq, device, freq, original, size, rssi, kind, state = struct.unpack_from(
                     "<IQHHHbBB", frame, 10)
-                if size != len(frame)-36 or not 0 < size <= original:
+                if size != len(frame) - ctg1.HEADERS["capture"] or not 0 < size <= original:
                     stats["invalid_length"] += 1
                     continue
                 if last is not None and seq != (last + 1) % (1 << 32):
@@ -54,7 +54,7 @@ def record(source, pcap, metadata, seconds=0):
                 last = seq
                 now = time.time_ns() // 1000
                 pcap.write(struct.pack("<IIII", *divmod(now, 1000000), size, original))
-                pcap.write(frame[32:-4])
+                pcap.write(frame[ctg1.HEADERS["capture"]:])
                 stats["frames"] += 1
                 table.writerow([stats["frames"], now, seq, device, freq, rssi, kind, state])
             if len(buf) > 8192:

@@ -4,64 +4,30 @@
 import argparse
 import struct
 import time
-import zlib
 from pathlib import Path
+
+import ctg1
+from ctg1 import CRC
+from ota_image import read_signed_image
 
 REQUEST = struct.Struct("<4sBBHIB3xI")
 RESULT = struct.Struct("<4sBBHIi")
-CRC = struct.Struct("<I")
-MAX_APP_SIZE = 0x7E0000  # Global ceiling. The receiver enforces its actual inactive slot.
-
-
-def read_signed_image(path):
-    size = path.stat().st_size
-    if not 8192 <= size <= MAX_APP_SIZE or size % 4096:
-        raise ValueError("signed application image must fit the largest supported OTA slot")
-    data = path.read_bytes()
-    if len(data) != size or data[0] != 0xE9 or data[-4096:-4094] != b"\xe7\x02":
-        raise ValueError("expected an ESP application with a Secure Boot v2 signature block")
-    return data
+assert (REQUEST.size, RESULT.size) == (ctg1.HEADERS["update"], ctg1.HEADERS["updated"])
 
 
 def encode_record(data):
-    data += CRC.pack(zlib.crc32(data))
-    output = bytearray(b"\x00")
-    index = 0
-    code = 1
-    for byte in data:
-        if byte:
-            output.append(byte)
-            code += 1
-        if not byte or code == 255:
-            output[index] = code
-            index = len(output)
-            output.append(0)
-            code = 1
-    output[index] = code
-    return bytes(output) + b"\x00"
+    return ctg1.record(data)
 
 
 def decode_record(encoded):
-    output = bytearray()
-    position = 0
-    while position < len(encoded):
-        code = encoded[position]
-        end = position + code
-        if code == 0 or end > len(encoded):
-            return None
-        output.extend(encoded[position + 1:end])
-        position = end
-        if code != 255 and position < len(encoded):
-            output.append(0)
-    if len(output) != RESULT.size + CRC.size:
+    frame = ctg1.open_record(encoded)
+    if frame is None or len(frame) != RESULT.size:
         return None
-    if zlib.crc32(output[:-4]) != CRC.unpack_from(output, RESULT.size)[0]:
-        return None
-    return RESULT.unpack_from(output)
+    return RESULT.unpack_from(frame)
 
 
 def exchange(port, request_id, operation, value=0, data=b""):
-    packet = REQUEST.pack(b"CTG1", 1, 7, REQUEST.size, request_id, operation, value)
+    packet = REQUEST.pack(ctg1.MAGIC, ctg1.VERSION, ctg1.TYPES["update"], REQUEST.size, request_id, operation, value)
     # A leading delimiter discards any partial record left by an interrupted write.
     port.write(b"\x00" + encode_record(packet + data))
     # Other CTG records, including capture and diagnostics, can arrive first.
@@ -77,7 +43,7 @@ def exchange(port, request_id, operation, value=0, data=b""):
             continue
         response = decode_record(partial)
         partial.clear()
-        if response is None or response[:5] != (b"CTG1", 1, 8, RESULT.size, request_id):
+        if response is None or response[:5] != (ctg1.MAGIC, ctg1.VERSION, ctg1.TYPES["updated"], RESULT.size, request_id):
             continue
         if response[5] != 0:
             raise OSError(f"Update command {operation} failed with status {response[5]:#x}")
