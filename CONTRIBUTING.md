@@ -16,7 +16,6 @@ and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
 ## Release and CI policy
 
-The development baseline is 0.9.0. The baseline does not imply publication.
 Keep the version in the firmware crate, its lockfile and the Release Please
 manifest identical. A version must never decrease relative to the target branch.
 Use Release Please for the next version PR. Review the proposed version,

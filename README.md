@@ -32,7 +32,7 @@ Touch LCD, the receiver also shows pairing and connection status on its own scre
 > [!IMPORTANT]
 > **Safety.** Do not rely on the displayed positions or signal phases for driving decisions. The default
 > development build includes laboratory transmission support. Choose the
-> receive-only profile below for capture work.
+> `rx-only` variant below for capture work.
 
 ## The Lanephase app
 
@@ -51,22 +51,11 @@ traffic events without connecting a receiver.
 
 ## Choose a board
 
-The **Waveshare ESP32-C5-Touch-LCD-1.69** is the reference board for the
-touch interface. Select the profile that matches the actual hardware.
-Each profile reserves 128 KiB for shared NVS and provides two equal OTA slots.
-
-| Board | Build profile | Flash | Per OTA slot |
-| --- | --- | ---: | ---: |
-| [Waveshare LCD 1.47](https://docs.waveshare.com/ESP32-C5-LCD-1.47) | `waveshare-c5-lcd-147` | 4 MiB | 1,920 KiB |
-| Waveshare Touch LCD 1.69 | `waveshare-c5-touch-lcd-169` | 16 MiB | 8,064 KiB |
-| Seeed Studio XIAO ESP32-C5 | `xiao-esp32c5` | 8 MiB | 3,968 KiB |
-| OpenTrafficMap receiver node | `otm-i5r-r1` | 8 MiB | 3,968 KiB |
-| Waveshare ESP32-C5-Zero | `waveshare-c5-zero` | 4 MiB | 1,920 KiB |
-| joy-it SBC-ESP32-C5 | `joyit-sbc-esp32c5` | 4 MiB | 1,920 KiB |
-
-The table shows configured capacity. The joy-it profile uses a conservative
-4 MiB limit. The Zero profile selects the external antenna. Connect it before use.
-See the [board notes](firmware/README.md#boards-and-variants) for hardware-specific details.
+The **Waveshare ESP32-C5-Touch-LCD-1.69** is the reference board and the only
+board enabled for releases. Five more ESP32-C5 boards from Waveshare, Seeed
+Studio, joy-it and OpenTrafficMap have build profiles. Select the profile that
+matches the actual hardware. The [board list](docs/BOARDS.md) shows flash
+layout, hardware differences and test status for each board.
 
 ## Build a receiver
 
@@ -75,15 +64,16 @@ With Git and Docker installed, build the receive-only variant for the touch boar
 ```sh
 git clone https://github.com/Lanephase/firmware.git
 cd firmware/firmware
-docker build -t lanephase-c5 .
+docker build -t lanephase-firmware .
 docker run --rm -v "$PWD:/project" -w /project \
   -e LP_BOARD=waveshare-c5-touch-lcd-169 \
   -e LP_VARIANT=rx-only \
-  lanephase-c5 ./scripts/build.sh
+  lanephase-firmware ./scripts/build.sh
 ```
 
 The script runs the Rust host checks and builds the application with the
-pinned ESP-IDF toolchain. Find the merged image and checksum under `dist/`.
+pinned ESP-IDF toolchain. Find the merged image and checksum under `dist/`,
+named after board and variant.
 This command does not flash a device. For native builds, Nix and serial
 installation, follow the [firmware guide](firmware/README.md#build).
 
@@ -97,8 +87,8 @@ installation, follow the [firmware guide](firmware/README.md#build).
 1. Power on a freshly provisioned development board. An unowned receiver
    opens a 30-second pairing window.
 2. In Lanephase, open **Settings → Manage Receiver → Find Receiver** and
-   select your board. On the touch model, follow the pairing prompt and
-   enter the code shown on the display.
+   select your board. On a display model, compare the six-digit code on both
+   screens and confirm only when it matches.
 3. Check the link status on the receiver. The app switches from the simulation
    to live reception. The receiver remembers the paired owner across restarts.
 

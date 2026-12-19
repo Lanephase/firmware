@@ -1,5 +1,12 @@
 # Validation — 2026-09-01
 
+> [!NOTE]
+> **Dated record.** This file records the validation run of 2026-09-01 and the
+> later native hop observations. Toolchain, partition sizes, file names and test
+> counts are those of that run. The open hardware checks below are now tracked
+> in the [release acceptance](../docs/FIRMWARE_RELEASE_PLAN.md). Board status is
+> in [docs/BOARDS.md](../docs/BOARDS.md).
+
 > **2026-09-03 transport/debug note:** The full-link measurements below are the
 > 2026-09-01 baseline and predate the USB/BLE throughput changes and type-6
 > statistics telemetry. Current defaults use 12 BLE output slots.
@@ -113,7 +120,7 @@ separate build segments when retaining existing owner bonds is important.
 ## Hardware acceptance still required
 
 No XIAO ESP32-C5 was attached for this run. These checks are not claimed as
-passed here (see the [board table](README.md#boards-and-variants) for later status):
+passed here (see [docs/BOARDS.md](../docs/BOARDS.md) for later status):
 
 1. Boot, Wi-Fi/BLE initialization and continuous idle/capture operation. Inspect
    minimum free heap and task stack high-water marks after both radio stacks

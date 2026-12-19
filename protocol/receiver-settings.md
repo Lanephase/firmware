@@ -22,9 +22,10 @@ restrict access at runtime.
 
 1. Assign a unique stable ID and an unused settings code in `firmware/images.json`.
    Keep the code, flash size, protocol version and existing controls compatible
-   across revisions. Add the defaults, hardware driver when necessary and
-   the 480 × 570 PNG under `firmware/artwork/<id>.png`. Register the ID in
-   the firmware's build list.
+   across revisions. Add the sdkconfig fragment `firmware/boards/<id>.defaults`,
+   a hardware driver when necessary and the 480 × 570 PNG under
+   `firmware/artwork/<id>.png`. Add the ID to the `boards` list of the
+   `lanephase` firmware in `images.json` and a row to `docs/BOARDS.md`.
 2. Provide the manufacturer, HTTPS product URL, localized hints and optional
    display dimensions. Set `contract.version`, `protocolMajor` and
    `minimumAppVersion`. List only supported channels. Community and Lab use
@@ -83,7 +84,9 @@ the Portugal localization. Manual mode persists across reconnection.
 
 The rate at offset 12 counts captures per second. The six counters at offset
 16 count queued frames since boot, modulo 2^32. They are sampled independently.
-Classification uses frame headers and service IDs. Secured and unrecognized
+Classification uses frame headers and service IDs. It also reads the bounded
+inline signed-data envelope the app uses for its reference MAPEM and SPATEM
+captures, without checking the signature. Encrypted, detached and unrecognized
 frames count as other. This is diagnostic information, not ASN.1 validation
 or proof of message authenticity.
 

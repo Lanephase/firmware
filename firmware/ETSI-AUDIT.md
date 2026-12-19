@@ -1,5 +1,12 @@
 # Lanephase C5 firmware audit — 14 December 2026
 
+> [!NOTE]
+> **Dated record.** This audit reviewed candidate 0.7.1 at the baseline commit
+> below. The findings table is kept current; the scope, measurements, board count
+> and test counts describe that review and are not updated. Current boards are in
+> [docs/BOARDS.md](../docs/BOARDS.md), current release checks in the
+> [release acceptance](../docs/FIRMWARE_RELEASE_PLAN.md).
+
 **Decision.** Keep the transmitter in isolated laboratory use. The C5 is a raw
 capture and submission bridge. This review establishes neither ITS-station
 conformance nor permission to operate on an ITS channel. No RF, provisioning,

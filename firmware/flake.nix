@@ -44,7 +44,7 @@
             inherit name;
             text = ''
               if [[ ! -f Cargo.toml || ! -f main/platform.c ]]; then
-                echo 'Run this command from the firmware-rs directory.' >&2
+                echo 'Run this command from the firmware directory.' >&2
                 exit 2
               fi
               exec bash "./scripts/${script}" "$@"

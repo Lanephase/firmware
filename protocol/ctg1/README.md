@@ -31,6 +31,80 @@ A board hash identifies a profile. It does not
 prove authenticity or grant permissions. No sender may infer write support
 from a board name, firmware version or identity profile alone.
 
+Bad CRC and size errors return the original ESP-IDF error codes. Unknown types
+and malformed COBS records are ignored. The capture sequence wraps as a UInt32.
+Receive timestamps keep the Wi-Fi timestamp semantics, including the hardware
+counter's rollover, and are not Unix time. Overlong input is discarded through
+its delimiter, and a failed BLE chunk is never spliced into a valid request.
+
+## Identity, types 9 and 10
+
+Type 9 is a 12-byte read-only query with the request ID at offset 8. Type 10
+returns a 48-byte header with the same ID, the receiver profile byte at offset
+12, three reserved zeros and a 32-byte zero-padded ASCII descriptor of the
+running image. Board-aware builds use `version@boardDigest`. The descriptor
+does not attest the physical board.
+
+## TX request and result, types 2 and 3
+
+Type 2 has a 16-byte header. The request ID (UInt32 at offset 8), packet length
+(UInt16 at 12) and flags (UInt16 at 14) precede the packet. Bit 0 selects system
+sequencing. Bit 1 (0x0002) suppresses the echo of a successful request. Bit 2
+requests the negotiated compact [Lab TX report](#lab-unicast-tx-report).
+Clients that request compact results must also accept full echoes from older
+receivers.
+
+Type 3 keeps its 20-byte header with the ID (UInt32 at 8), status (Int32 at 12),
+original length (UInt16 at 16) and two bytes at 18–19 reserved for the optional
+report. Only successful results without bit 1 carry the packet. Compact and
+error results occupy 24 decoded bytes with CRC, 26 with COBS and terminator and
+27 with the BLE resync delimiter. Subscribe before writing over BLE.
+Unsubscribing invalidates the session, including incomplete input, pending
+replies and jobs still awaiting dispatch. Use distinct IDs for outstanding
+requests. Status `0x0DCC0000 | waitMilliseconds` is a DCC deferral; see the
+[Lab guide](../../firmware/LAB.md#dcc-gate-and-external-samples). A status of
+zero means the driver accepted the frame, not that it was received.
+
+## Lab identity, types 11 and 12
+
+Request type 11 and reply type 12 use a 16-byte header. Bytes 8–11 hold the
+transaction ID. Bytes 12–15 hold the operation, version 1, status (zero in
+requests) and zero. USB rejects these requests. A reply always has a 196-byte
+body, zeroed when the operation fails. A successful body starts with flags for
+presence, authenticated owner, Secure Boot, flash encryption and issued records
+(after unlock), followed by the public output and zero padding. The request
+lengths per operation are `credentialLengths` in the [schema](schema.json).
+
+| Op | Request after header | Output after flags |
+| --- | --- | --- |
+| 0 Status | empty | empty |
+| 1 Create | wrapping key + authority public key | public keys |
+| 2 Read | wrapping key | public keys |
+| 3 Install | wrapping key + records + owner time | public keys |
+| 4 Prove | wrapping key + owner time + 32 random bytes | two raw 64-byte signatures |
+| 5 Certificates | wrapping key | records |
+| 6 Remove | wrapping key | empty |
+| 7 Rotate ticket | wrapping key | public keys, records invalidated |
+
+Public keys are X9.63 uncompressed P-256 points in device, ticket, authority
+order. Times are UInt64 Unix seconds. Records hold the issue time, enrollment
+expiry (at most 30 days), ticket expiry (at most 24 hours) and two raw P-256
+signatures. The security model is described in the
+[Lab guide](../../firmware/LAB.md#developer-lab-identity).
+
+## Lab diagnostics records, types 0x40 and 0x41
+
+Type `0x40` is an external channel-busy sample, accepted over USB by Lab
+builds only. Its 16-byte header carries a UInt32 sequence number at offset 8
+and the busy time in microseconds (UInt32 at offset 12) for the preceding
+100 ms window, from 0 through 100,000.
+
+Type `0x41` is the experimental raw CCA probe record from [CCA.md](../../firmware/CCA.md).
+It is sent over USB only, can contain a device identifier and is never an
+admitted DCC sample.
+
+Type 6 statistics are described in [DEBUG_DIAGNOSTICS.md](../../docs/DEBUG_DIAGNOSTICS.md).
+
 ## Read-only discovery, contract 1.1
 
 After identity, send type 13 once per connected session. Type 14 replies
