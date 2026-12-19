@@ -14,7 +14,7 @@ pub(super) enum MessageFamily {
 
 pub(super) const COUNT: usize = 6;
 
-const LLC_SNAP_ITS: [u8; 8] = [0xaa, 0xaa, 0x03, 0x00, 0x00, 0x00, 0x89, 0x47];
+use crate::protocol::frame::{data_header_len, GN_COMMON, GN_SECURED, LLC_SNAP_ITS};
 
 // Match the app's inline signedData profile. Return only the bounded payload,
 // never a trust decision. Encrypted, detached and unknown formats remain Other.
@@ -34,15 +34,12 @@ fn inline_data(bytes: &[u8]) -> Option<&[u8]> {
 
 /// Unverified receive statistics only. Never used to authorize a message.
 pub(super) fn classify(frame: &[u8]) -> MessageFamily {
-    if frame.len() < 36 || frame[0] & 0x0f != 8 || frame[1] & 0x40 != 0 {
+    if frame.len() < 36 {
         return MessageFamily::Other;
     }
-
-    let qos = frame[0] & 0x80 != 0;
-    let mac_header: usize = 24
-        + if frame[1] & 0x03 == 0x03 { 6 } else { 0 }
-        + if qos { 2 } else { 0 }
-        + if qos && frame[1] & 0x80 != 0 { 4 } else { 0 };
+    let Some(mac_header) = data_header_len(frame) else {
+        return MessageFamily::Other;
+    };
     let Some(snap_end) = mac_header.checked_add(LLC_SNAP_ITS.len()) else {
         return MessageFamily::Other;
     };
@@ -54,8 +51,8 @@ pub(super) fn classify(frame: &[u8]) -> MessageFamily {
 
     let payload = &frame[snap_end + 4..];
     let frame = match frame[snap_end] {
-        0x11 => payload,
-        0x12 => match inline_data(payload) {
+        GN_COMMON => payload,
+        GN_SECURED => match inline_data(payload) {
             Some(data) => data,
             None => return MessageFamily::Other,
         },

@@ -31,7 +31,7 @@ if(CONFIG_SECURE_BOOT AND NOT LP_PRODUCTION_BOARD)
 endif()
 
 idf_component_register(
-    SRCS "platform.c" "lp_ble.c" "update.c" "settings.c"
+    SRCS "platform.c" "usb_link.c" "radio.c" "lp_outq.c" "lp_ble.c" "update.c" "settings.c"
     PRIV_REQUIRES efuse mbedtls app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_driver_rmt esp_hw_support
     INCLUDE_DIRS "."
 )
@@ -95,22 +95,26 @@ if(NOT CONFIG_SECURE_BOOT AND NOT CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT)
     target_sources(${COMPONENT_LIB} PRIVATE lab_credentials.c)
 endif()
 
-if((CONFIG_LP_BOARD_WAVESHARE_TOUCH_169 AND NOT lp_board STREQUAL "waveshare-c5-touch-lcd-169") OR
-   (lp_board STREQUAL "waveshare-c5-touch-lcd-169" AND NOT CONFIG_LP_BOARD_WAVESHARE_TOUCH_169))
-    message(FATAL_ERROR "Display configuration and board profile disagree. Use a fresh build directory.")
-endif()
+# A board profile turns on exactly its own display driver symbols. A build
+# directory reused for another board keeps stale symbols, so check both ways.
+set(lp_board_defaults "${CMAKE_CURRENT_LIST_DIR}/../boards/${lp_board}.defaults")
+foreach(symbol LP_BOARD_WAVESHARE_TOUCH_169 LP_BOARD_WAVESHARE_LCD_147)
+    set(expected "")
+    if(lp_board AND EXISTS "${lp_board_defaults}")
+        file(STRINGS "${lp_board_defaults}" expected REGEX "^CONFIG_${symbol}=y$")
+    endif()
+    if((CONFIG_${symbol} AND NOT expected) OR (expected AND NOT CONFIG_${symbol}))
+        message(FATAL_ERROR "${symbol} and board profile ${lp_board} disagree. Use a fresh build directory.")
+    endif()
+endforeach()
 if(NOT CONFIG_LP_RX_ONLY)
     target_sources(${COMPONENT_LIB} PRIVATE tx_custom.c)
 endif()
 
-if((CONFIG_LP_BOARD_WAVESHARE_LCD_147 AND NOT lp_board STREQUAL "waveshare-c5-lcd-147") OR
-   (lp_board STREQUAL "waveshare-c5-lcd-147" AND NOT CONFIG_LP_BOARD_WAVESHARE_LCD_147))
-    message(FATAL_ERROR "LCD configuration and board profile disagree. Use a fresh build directory.")
-endif()
 if(CONFIG_LP_BOARD_WAVESHARE_TOUCH_169 OR CONFIG_LP_BOARD_WAVESHARE_LCD_147)
     target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_st7789.c)
 endif()
-if(CONFIG_LP_WAVESHARE_147_STATUS_LIGHT)
+if(CONFIG_LP_BOARD_WAVESHARE_LCD_147 AND CONFIG_LP_FEATURE_STATUS_LIGHT)
     target_sources(${COMPONENT_LIB} PRIVATE boards/waveshare_status_light.c)
 endif()
 if(CONFIG_LP_UI)

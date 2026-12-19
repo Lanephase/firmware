@@ -1,5 +1,6 @@
 #include "lp_ble.h"
 #include "platform.h"
+#include "lp_outq.h"
 #include "sdkconfig.h"
 #include "ui/ui.h"
 #include "settings.h"
@@ -86,7 +87,7 @@ static const ble_uuid128_t tx_uuid = BLE_UUID128_INIT(
 static const ble_uuid128_t settings_uuid = BLE_UUID128_INIT(
     0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
     0xf3, 0x4e, 0x7f, 0xf9, 0x02, 0x00, 0x50, 0x4c);
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
 static const ble_uuid128_t settings_extension_uuid = BLE_UUID128_INIT(
     0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
     0xf3, 0x4e, 0x7f, 0xf9, 0x03, 0x00, 0x50, 0x4c);
@@ -94,9 +95,7 @@ static uint8_t settings_extension;
 #endif
 
 static lp_ble_rx_callback_t rx_callback;
-static QueueHandle_t tx_free_queue;
-static QueueHandle_t tx_capture_queue;
-static QueueHandle_t tx_control_queue;
+static lp_outq_t tx_queue;
 static TaskHandle_t tx_task_handle;
 static EXT_RAM_BSS_ATTR ble_tx_slot_t tx_slots[LP_BLE_TX_QUEUE_DEPTH];
 static uint16_t tx_value_handle;
@@ -472,7 +471,7 @@ static const struct ble_gatt_svc_def services[] = {
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC |
                          BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
             },
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
             {
                 .uuid = &settings_extension_uuid.u,
                 .access_cb = settings_access,
@@ -739,16 +738,9 @@ static void host_task(void *param)
     nimble_port_freertos_deinit();
 }
 
-static bool take_next_tx_slot(uint8_t *slot_index)
-{
-    if (xQueueReceive(tx_control_queue, slot_index, 0) == pdTRUE) return true;
-    return xQueueReceive(tx_capture_queue, slot_index, 0) == pdTRUE;
-}
+static bool take_next_tx_slot(uint8_t *slot_index) { return lp_outq_take(&tx_queue, slot_index); }
 
-static void release_tx_slot(uint8_t slot_index)
-{
-    (void)xQueueSend(tx_free_queue, &slot_index, portMAX_DELAY);
-}
+static void release_tx_slot(uint8_t slot_index) { lp_outq_release(&tx_queue, slot_index); }
 
 static bool slot_matches_link(const ble_tx_slot_t *slot)
 {
@@ -882,15 +874,7 @@ bool lp_ble_short_id(char out[8])
 esp_err_t lp_ble_init(lp_ble_rx_callback_t callback)
 {
     rx_callback = callback;
-    tx_free_queue = xQueueCreate(LP_BLE_TX_QUEUE_DEPTH, sizeof(uint8_t));
-    tx_capture_queue = xQueueCreate(LP_BLE_TX_QUEUE_DEPTH, sizeof(uint8_t));
-    tx_control_queue = xQueueCreate(LP_BLE_TX_QUEUE_DEPTH, sizeof(uint8_t));
-    if (tx_free_queue == NULL || tx_capture_queue == NULL || tx_control_queue == NULL) {
-        return ESP_ERR_NO_MEM;
-    }
-    for (uint8_t i = 0; i < LP_BLE_TX_QUEUE_DEPTH; ++i) {
-        if (xQueueSend(tx_free_queue, &i, 0) != pdTRUE) return ESP_FAIL;
-    }
+    if (!lp_outq_init(&tx_queue, LP_BLE_TX_QUEUE_DEPTH)) return ESP_ERR_NO_MEM;
 
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) return err;
@@ -984,8 +968,7 @@ static bool write_for_epoch(const uint8_t *data, size_t len, bool control, uint3
         handle == LP_BLE_INVALID_CONN_HANDLE || !lp_ble_session_ready(epoch)) return false;
 
     uint8_t slot_index;
-    if ((!control && uxQueueMessagesWaiting(tx_free_queue) <= LP_OUTPUT_CONTROL_RESERVE) ||
-        xQueueReceive(tx_free_queue, &slot_index, 0) != pdTRUE) return false;
+    if (!lp_outq_acquire(&tx_queue, control, &slot_index)) return false;
 
     ble_tx_slot_t *slot = &tx_slots[slot_index];
     slot->conn_handle = handle;
@@ -996,11 +979,7 @@ static bool write_for_epoch(const uint8_t *data, size_t len, bool control, uint3
     slot->len = (uint16_t)(len + 1);
     slot->data[0] = 0;
     memcpy(slot->data + 1, data, len);
-    QueueHandle_t queue = control ? tx_control_queue : tx_capture_queue;
-    if (xQueueSend(queue, &slot_index, 0) != pdTRUE) {
-        (void)xQueueSend(tx_free_queue, &slot_index, 0);
-        return false;
-    }
+    if (!lp_outq_commit(&tx_queue, slot_index, control)) return false;
     if (tx_task_handle != NULL) xTaskNotifyGive(tx_task_handle);
     return true;
 }
@@ -1026,11 +1005,7 @@ void lp_ble_get_stats(lp_ble_stats_t *out)
     out->notify_failures_total = atomic_load(&tx_notify_failures_total);
     out->capture_packets_total = atomic_load(&tx_capture_packets_total);
     out->queue_capacity = LP_BLE_TX_QUEUE_DEPTH;
-    if (tx_free_queue != NULL) {
-        const UBaseType_t free_slots = uxQueueMessagesWaiting(tx_free_queue);
-        out->queue_depth = free_slots <= LP_BLE_TX_QUEUE_DEPTH
-            ? LP_BLE_TX_QUEUE_DEPTH - (uint32_t)free_slots : 0;
-    }
+    out->queue_depth = lp_outq_depth(&tx_queue);
     const uint16_t handle = conn_handle;
     if (handle != LP_BLE_INVALID_CONN_HANDLE) out->flags |= LP_BLE_STATS_CONNECTED;
     if (notify_enabled) out->flags |= LP_BLE_STATS_NOTIFY_ENABLED;

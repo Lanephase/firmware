@@ -6,7 +6,8 @@ use std::pin::pin;
 use std::sync::atomic::AtomicI64;
 use std::task::{Context, Waker};
 
-pub(super) static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+use routing::REPLIES;
 static PPS: AtomicU32 = AtomicU32::new(0);
 
 #[export_name = "lp_platform_enter"]
@@ -101,6 +102,7 @@ extern "C" fn update(_: bool, _: u32, _: u8, _: u32, _: *const u8, _: usize) -> 
     wire::NOT_SUPPORTED
 }
 
+/// CRC plus COBS for fixtures whose zero-free runs stay below 254 bytes.
 fn record(body: &[u8]) -> Vec<u8> {
     let mut raw = body.to_vec();
     raw.extend(wire::crc32(&raw).to_le_bytes());
@@ -113,23 +115,29 @@ fn record(body: &[u8]) -> Vec<u8> {
     frame
 }
 
+/// A Lab TX frame of `len` bytes: data header, LLC/SNAP and a Basic Header
+/// with the given next header and encoded lifetime, one hop.
+fn lab_gn_frame(len: usize, basic: u8, encoded_lifetime: u8) -> Vec<u8> {
+    use wire::frame::*;
+    let mut packet = vec![0; len];
+    packet[0] = DATA;
+    packet[LAB_MAC_HEADER..LAB_GN_BASIC].copy_from_slice(&LLC_SNAP_ITS);
+    packet[LAB_GN_BASIC..LAB_GN_BASIC + 4].copy_from_slice(&[basic, 0, encoded_lifetime, 1]);
+    packet
+}
+
 fn its_frame(port: u16, message_id: u8, version: u8, basic_header: u8) -> Vec<u8> {
-    const MAC_HEADER: usize = 24;
-    const LLC_LEN: usize = 8;
+    use wire::frame::LAB_GN_BASIC;
     const GN_BASIC_LEN: usize = 4;
     const GN_COMMON_LEN: usize = 8;
     const GN_EXTENSION_LEN: usize = 28;
     const BTP_LEN: usize = 11;
 
-    let basic = MAC_HEADER + LLC_LEN;
-    let common = basic + GN_BASIC_LEN;
+    let common = LAB_GN_BASIC + GN_BASIC_LEN;
     let btp = common + GN_COMMON_LEN + GN_EXTENSION_LEN;
-    let mut frame = vec![0; btp + BTP_LEN];
-    frame[0] = 0x08; // Data frame, no QoS.
+    let mut frame = lab_gn_frame(btp + BTP_LEN, basic_header, 0);
+    frame[LAB_GN_BASIC + 3] = 0; // No hop limit in receive fixtures.
     frame[4..10].fill(0xff); // Broadcast destination for configured host tests.
-    frame[MAC_HEADER..MAC_HEADER + LLC_LEN]
-        .copy_from_slice(&[0xaa, 0xaa, 0x03, 0, 0, 0, 0x89, 0x47]);
-    frame[basic] = basic_header;
     frame[common] = 0x10; // GeoNetworking protocol version 1.
     frame[common + 1] = 0x50; // GeoBroadcast header, 28-byte extension.
     frame[common + 4..common + 6].copy_from_slice(&(BTP_LEN as u16).to_be_bytes());
@@ -153,10 +161,10 @@ fn capture_backpressure_statistics_and_link_reset() {
         counter.store(0, Ordering::Relaxed);
     }
     let mut cx = Context::from_waker(Waker::noop());
-    let mut capture = pin!(__captures_task());
-    let mut statistics = pin!(__statistics_task());
-    let mut ble = pin!(__input_task(false));
-    let mut usb = pin!(__input_task(true));
+    let mut capture = pin!(captures_future());
+    let mut statistics = pin!(statistics_future());
+    let mut ble = pin!(input_future(false));
+    let mut usb = pin!(input_future(true));
     let bytes = [255; MAX_PACKET + 1];
     // All pointer arguments below are either null (rejected) or refer to a
     // slice whose length is checked before passing it across the C ABI.
@@ -193,7 +201,7 @@ fn capture_backpressure_statistics_and_link_reset() {
     let input =
         |part: &[u8], usb, session| unsafe { lp_rs_input(part.as_ptr(), part.len(), usb, session) };
     let frame = record(b"CTG1\x01\x09\x0c\x00\x78\x56\x34\x12");
-    let start = routing_tests::BLE_CALLS.load(Ordering::Relaxed);
+    let start = routing::BLE_CALLS.load(Ordering::Relaxed);
     assert!(input(&frame[..5], false, 42));
     lp_rs_ble_gap();
     assert!(input(&frame[5..], false, 42));
@@ -201,14 +209,14 @@ fn capture_backpressure_statistics_and_link_reset() {
     assert!(input(&frame[5..], false, 42));
     assert!(!input(&frame, false, 42));
     assert!(ble.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(routing_tests::BLE_CALLS.load(Ordering::Relaxed), start);
+    assert_eq!(routing::BLE_CALLS.load(Ordering::Relaxed), start);
     assert!(input(&frame, false, 42));
     assert!(ble.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(routing_tests::BLE_CALLS.load(Ordering::Relaxed), start + 1);
-    let start = routing_tests::USB_CALLS.load(Ordering::Relaxed);
+    assert_eq!(routing::BLE_CALLS.load(Ordering::Relaxed), start + 1);
+    let start = routing::USB_CALLS.load(Ordering::Relaxed);
     assert!(input(&frame, true, 0));
     assert!(usb.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(routing_tests::USB_CALLS.load(Ordering::Relaxed), start + 1);
+    assert_eq!(routing::USB_CALLS.load(Ordering::Relaxed), start + 1);
     let mut requests = record(b"CTG1\x01\x0d\x0c\x00\x78\x56\x34\x12");
     requests.extend(record(b"CTG1\x01\x04\x0c\0\x01\0\0\0"));
     requests.extend(record(b"CTG1\x01\x07\x14\0\x01\0\0\0\x04\0\0\0\0\0\0\0"));
@@ -216,14 +224,11 @@ fn capture_backpressure_statistics_and_link_reset() {
     requests.extend(&info); // BLE-only command must be ignored on USB.
     assert!(input(&requests, true, 0));
     assert!(usb.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(routing_tests::USB_CALLS.load(Ordering::Relaxed), start + 4);
-    let replies = routing_tests::BLE_CALLS.load(Ordering::Relaxed);
+    assert_eq!(routing::USB_CALLS.load(Ordering::Relaxed), start + 4);
+    let replies = routing::BLE_CALLS.load(Ordering::Relaxed);
     assert!(input(&info, false, 42));
     assert!(ble.as_mut().poll(&mut cx).is_pending());
-    assert_eq!(
-        routing_tests::BLE_CALLS.load(Ordering::Relaxed),
-        replies + 1
-    );
+    assert_eq!(routing::BLE_CALLS.load(Ordering::Relaxed), replies + 1);
     assert!(!USB_INPUT.has_leases() && !BLE_INPUT.has_leases());
 }
 
@@ -253,7 +258,7 @@ fn message_family_counts_cover_accepted_captures_only() {
     }
 
     let mut cx = Context::from_waker(Waker::noop());
-    let mut capture = pin!(__captures_task());
+    let mut capture = pin!(captures_future());
     let families = [
         (2001, 2), // CAM
         (2002, 1), // DENM
@@ -315,7 +320,7 @@ fn unicast_capture_obeys_selected_profile() {
         u32::from(!config::BROADCAST_ONLY)
     );
     let mut cx = Context::from_waker(Waker::noop());
-    let mut captures = pin!(__captures_task());
+    let mut captures = pin!(captures_future());
     assert!(captures.as_mut().poll(&mut cx).is_pending());
     assert!(!RX_POOL.has_leases());
 }
@@ -334,17 +339,14 @@ fn dcc_diagnostics_query_replies_without_changing_gate_or_queueing_tx() {
     let request = record(&request);
     let before_gate = DCC_STATE.lock(|state| state.borrow().snapshot());
     let before_snapshot = dcc_telemetry::snapshot(100);
-    let replies = routing_tests::USB_CALLS.load(Ordering::Relaxed);
+    let replies = routing::USB_CALLS.load(Ordering::Relaxed);
     let mut cx = Context::from_waker(Waker::noop());
-    let mut input = pin!(__input_task(true));
+    let mut input = pin!(input_future(true));
 
     assert!(unsafe { lp_rs_input(request.as_ptr(), request.len(), true, 0) });
     assert!(input.as_mut().poll(&mut cx).is_pending());
 
-    assert_eq!(
-        routing_tests::USB_CALLS.load(Ordering::Relaxed),
-        replies + 1
-    );
+    assert_eq!(routing::USB_CALLS.load(Ordering::Relaxed), replies + 1);
     assert_eq!(
         DCC_STATE.lock(|state| state.borrow().snapshot()),
         before_gate
@@ -372,7 +374,7 @@ fn discover_record(id: u32) -> Vec<u8> {
 /// Decoded control replies as (USB, kind, request id, record).
 fn take_replies() -> Vec<(bool, u8, u32, Vec<u8>)> {
     let mut decoded = Vec::new();
-    for (usb, bytes) in routing_tests::REPLIES.lock().unwrap().drain(..) {
+    for (usb, bytes) in REPLIES.lock().unwrap().drain(..) {
         let mut decoder = Decoder::new();
         let records: Vec<Vec<u8>> = bytes
             .iter()
@@ -446,19 +448,16 @@ fn shared_tx_load_from_usb_and_ble_correlates_ids_waits_and_pressure() {
     const BLE: u32 = 42;
     let mut trace = Vec::new();
     const T0: i64 = 2_000_000;
-    let mut packet = vec![0u8; 100];
-    packet[0] = 0x08;
-    packet[24..32].copy_from_slice(&[0xaa, 0xaa, 0x03, 0, 0, 0, 0x89, 0x47]);
-    packet[32..36].copy_from_slice(&[0x11, 0, 0x05, 1]); // SHB, one-second lifetime.
+    let packet = lab_gn_frame(100, wire::frame::GN_COMMON, 0x05); // SHB, one-second lifetime.
 
     NOW.store(T0, Ordering::Relaxed);
     DCC_STATE.lock(|state| *state.borrow_mut() = crate::dcc::Gate::new());
-    routing_tests::REPLIES.lock().unwrap().clear();
+    REPLIES.lock().unwrap().clear();
     RADIO_JOBS.lock().unwrap().clear();
     let mut cx = Context::from_waker(Waker::noop());
-    let mut usb = pin!(__input_task(true));
-    let mut ble = pin!(__input_task(false));
-    let mut transmit = pin!(__transmit_task());
+    let mut usb = pin!(input_future(true));
+    let mut ble = pin!(input_future(false));
+    let mut transmit = pin!(transmit_future());
     let feed = |bytes: &[u8], from_usb: bool| unsafe {
         lp_rs_input(
             bytes.as_ptr(),
@@ -637,4 +636,177 @@ fn shared_tx_load_from_usb_and_ble_correlates_ids_waits_and_pressure() {
     trace.push(format!("{{\"driver_calls\":{driver_calls}}}"));
     write_trace(TRACE, &trace);
     NOW.store(DEFAULT_NOW, Ordering::Relaxed);
+}
+
+mod lifetime_tests {
+    fn gn_packet(basic: u8, encoded_lifetime: u8) -> Vec<u8> {
+        super::lab_gn_frame(36, basic, encoded_lifetime)
+    }
+
+    #[test]
+    fn lab_geonetworking_deadline_uses_lifetime_from_first_ctg1_byte() {
+        let short = gn_packet(0x11, 2 << 2);
+        assert_eq!(
+            super::wire::geonetworking_lifetime_us(&short),
+            Some(100_000)
+        );
+        assert_eq!(
+            super::bounded_tx_deadline_us(1_000_000, &short, true),
+            100_000
+        );
+        assert_eq!(
+            super::bounded_tx_deadline_us(1_000_000, &short, false),
+            1_000_000
+        );
+
+        let long = gn_packet(0x12, (3 << 2) | 1);
+        assert_eq!(
+            super::wire::geonetworking_lifetime_us(&long),
+            Some(3_000_000)
+        );
+        assert_eq!(
+            super::bounded_tx_deadline_us(1_000_000, &long, true),
+            1_000_000
+        );
+
+        // Exact Basic Header emitted by Awareness.swift for normal one-second SHB.
+        let awareness = gn_packet(0x11, 5);
+        assert_eq!(&awareness[32..], &[0x11, 0, 5, 1]);
+        assert_eq!(
+            super::wire::geonetworking_lifetime_us(&awareness),
+            Some(1_000_000)
+        );
+        assert_eq!(
+            super::wire::geonetworking_lifetime_us(&awareness[..35]),
+            None
+        );
+        for (lt, micros) in [(0x04, 50_000), (0x06, 10_000_000), (0xff, 6_300_000_000)] {
+            let frame = gn_packet(0x12, lt);
+            assert_eq!(super::wire::geonetworking_lifetime_us(&frame), Some(micros));
+        }
+        let zero = gn_packet(0x11, 0);
+        assert_eq!(super::bounded_tx_deadline_us(1_000_000, &zero, true), 0);
+    }
+
+    #[test]
+    fn lifetime_cap_ignores_non_geonetworking_payloads() {
+        let mut raw = gn_packet(0x11, 1);
+        raw[24] = 0;
+        assert_eq!(super::wire::geonetworking_lifetime_us(&raw), None);
+        let unknown = gn_packet(0x13, 1);
+        assert_eq!(super::wire::geonetworking_lifetime_us(&unknown), None);
+        let control = gn_packet(0x11, 1);
+        let mut control = control;
+        control[0] = 0x00;
+        assert_eq!(super::wire::geonetworking_lifetime_us(&control), None);
+    }
+
+    #[test]
+    fn record_deadline_is_not_extended_by_fragmentation() {
+        let mut clock = super::RecordClock::default();
+        assert_eq!(clock.observe(0, 10), None);
+        assert_eq!(clock.observe(1, 21), None);
+        assert_eq!(clock.observe(1, 999_999), None);
+        assert_eq!(clock.observe(0, 1_000_025), Some(1_000_021));
+        assert_eq!(clock.observe(0, 1_000_026), None);
+        clock.observe(2, 1_000_027);
+        assert_eq!(clock.observe(0, 1_000_027), Some(2_000_027));
+    }
+
+    #[test]
+    fn fragmented_submit_preserves_the_original_lifetime_through_the_wire_parser() {
+        if super::config::RX_ONLY {
+            return;
+        }
+        for (basic, lifetime, expected_us) in [(0x11, 0x04, 50_000), (0x12, 0x05, 1_000_000)] {
+            let mut packet = gn_packet(basic, lifetime);
+            packet[33] = 0xff; // This byte does not encode the lifetime.
+            let mut decoded = b"CTG1\x01\x02\x10\x00".to_vec();
+            decoded.extend_from_slice(&123u32.to_le_bytes());
+            decoded.extend_from_slice(&(packet.len() as u16).to_le_bytes());
+            decoded.extend_from_slice(&0u16.to_le_bytes());
+            decoded.extend_from_slice(&packet);
+            let encoded = super::record(&decoded);
+
+            let first = 100_000;
+            let last = first + expected_us;
+            let mut clock = super::RecordClock::default();
+            let mut decoder = super::Decoder::new();
+            let mut parsed = 0;
+            for (index, byte) in encoded.into_iter().enumerate() {
+                let now = if index < 8 { first } else { last };
+                let expiry = clock.observe(byte, now);
+                let Some(record) = decoder.push(byte) else {
+                    continue;
+                };
+                let super::Request::Transmit { id, packet, .. } =
+                    super::wire::parse_record(record, true)
+                else {
+                    panic!("expected a valid fragmented submit");
+                };
+                assert_eq!(id, 123);
+                let deadline = super::bounded_tx_deadline_us(expiry.unwrap(), packet, true);
+                assert_eq!(deadline, last);
+                assert!(now >= deadline);
+                parsed += 1;
+            }
+            assert_eq!(parsed, 1);
+        }
+    }
+
+    #[test]
+    fn configured_task_arena_has_enough_space() {
+        let capacity = if super::MAX_PACKET <= 2352 {
+            16384
+        } else {
+            32768
+        };
+        assert!(super::lp_rs_task_storage_bytes() <= capacity);
+    }
+}
+
+mod routing {
+    use super::*;
+    pub(super) static USB_CALLS: AtomicU32 = AtomicU32::new(0);
+    pub(super) static BLE_CALLS: AtomicU32 = AtomicU32::new(0);
+    /// Control replies by transport (true for USB), for tests that correlate request ids.
+    pub(super) static REPLIES: std::sync::Mutex<Vec<(bool, Vec<u8>)>> =
+        std::sync::Mutex::new(Vec::new());
+
+    fn keep(usb: bool, data: *const u8, len: usize) {
+        // SAFETY: the runtime passes a live, initialized reply slice for this call.
+        let bytes = unsafe { core::slice::from_raw_parts(data, len) }.to_vec();
+        REPLIES.lock().unwrap().push((usb, bytes));
+    }
+
+    #[export_name = "lp_platform_emit"]
+    extern "C" fn mock_emit(data: *const u8, len: usize, control: bool, usb_only: bool) -> u32 {
+        USB_CALLS.fetch_add(if control && usb_only { 1 } else { 100 }, Ordering::Relaxed);
+        if control && usb_only {
+            keep(true, data, len);
+        }
+        0
+    }
+
+    #[export_name = "lp_platform_ble_reply"]
+    extern "C" fn mock_reply(data: *const u8, len: usize, epoch: u32) -> bool {
+        BLE_CALLS.fetch_add(1, Ordering::Relaxed);
+        keep(false, data, len);
+        epoch == 42
+    }
+
+    #[test]
+    fn replies_never_fall_back_to_another_transport() {
+        let _guard = super::SERIAL.lock().unwrap();
+        USB_CALLS.store(0, Ordering::Relaxed);
+        BLE_CALLS.store(0, Ordering::Relaxed);
+        let mut out = [0; MAX_ENCODED];
+        Origin::Usb.reject(&mut out, 1, wire::INVALID_SIZE, 0);
+        Origin::Ble(42).reject(&mut out, 1, wire::NO_MEM, 3);
+        Origin::Ble(41).reply(&out[..26]);
+        assert_eq!(USB_CALLS.load(Ordering::Relaxed), 1);
+        assert_eq!(BLE_CALLS.load(Ordering::Relaxed), 2);
+        assert_eq!(LP_BLE_OUTPUT_DROPS.load(Ordering::Relaxed), 1);
+        assert_eq!(LP_OUTPUT_DROPS.load(Ordering::Relaxed), 1);
+    }
 }

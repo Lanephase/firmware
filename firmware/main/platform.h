@@ -3,6 +3,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Largest decoded CTG1 output record (capture header, packet, CRC) and its
+ * COBS encoding with the trailing delimiter. Both transports size slots so.
+ * Expand only where sdkconfig.h is included. */
+#define LP_DECODED_MAX (32 + CONFIG_LP_MAX_PACKET_BYTES + 4)
+#define LP_ENCODED_MAX (LP_DECODED_MAX + LP_DECODED_MAX / 254 + 2)
+
 /* Free output slots that USB and BLE keep for control records. */
 #define LP_OUTPUT_CONTROL_RESERVE 2u
 
@@ -27,6 +33,8 @@ typedef struct {
     uint32_t ble_tx_phy;
     uint32_t ble_rx_phy;
 } lp_platform_stats_t;
+// Mirrored by `PlatformStats` in src/runtime/ffi.rs, which asserts the same size.
+_Static_assert(sizeof(lp_platform_stats_t) == 19 * sizeof(uint32_t), "lp_platform_stats_t layout");
 
 void lp_rs_run(void) __attribute__((noreturn));
 void lp_rs_capture(const uint8_t *, size_t, uint64_t, int8_t, uint8_t, uint8_t);

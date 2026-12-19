@@ -33,7 +33,7 @@ typedef struct {void (*callback)(void *); const char *name;} esp_timer_create_ar
 static int commits, marker, erased;
 static bool busy, failed, present, screen = true;
 static uint8_t blob[9];
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
 static uint8_t extended_blob[10];
 static bool extended_present;
 #endif
@@ -45,14 +45,14 @@ static int nvs_open(const char *name, int mode, int *h) {
 #define nvs_commit(h) (++commits,0)
 static int nvs_erase_key(int h, const char *k) {
     assert(h==1);
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
     if (!strcmp(k,"prefs-v2")) { extended_present=false; return 0; }
 #endif
     if (!strcmp(k,"reset")) marker=0; else present=false;
     return 0;
 }
 static int nvs_get_blob(int h, const char *k, void *b, size_t *n) {
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
     if (!strcmp(k,"prefs-v2")) {
         assert(h==1 && *n==sizeof(extended_blob));
         if(!extended_present) return 1;
@@ -64,7 +64,7 @@ static int nvs_get_blob(int h, const char *k, void *b, size_t *n) {
     memcpy(b,blob,*n); return 0;
 }
 static int nvs_set_blob(int h, const char *k, const void *b, size_t n) {
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
     if (!strcmp(k,"prefs-v2")) {
         assert(h==1 && n==sizeof(extended_blob));
         if(failed) return 2;
@@ -86,7 +86,7 @@ void lp_settings_counts(uint32_t c[6]){for(int i=0;i<6;i++) c[i]=i+1;}
 bool lp_ui_has_display(void){return screen;}
 bool lp_ui_has_backlight(void){return screen;}
 bool lp_ui_has_touch(void){return screen;}
-bool lp_ui_has_status_light(void){return screen && CONFIG_LP_WAVESHARE_147_STATUS_LIGHT;}
+bool lp_ui_has_status_light(void){return screen && CONFIG_LP_FEATURE_STATUS_LIGHT;}
 int lp_language_index(lp_language_t id){return id > 0 && id <= 7 ? id-1 : -1;}
 int main(void){
     assert(lp_settings_init());
@@ -189,7 +189,7 @@ class SettingsTests(unittest.TestCase):
             (folder / "test.c").write_text(vectors + program)
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror",
                             "-DCONFIG_LP_UI=1", "-DLP_SETTINGS_BOARD=3", "-DLP_SETTINGS_FLAGS=127",
-                            f"-DCONFIG_LP_WAVESHARE_147_STATUS_LIGHT={int(extended)}",
+                            f"-DCONFIG_LP_FEATURE_STATUS_LIGHT={int(extended)}",
                             "-I.", "-I", str(ROOT / "main"), "test.c", "-o", "test"], cwd=folder, check=True)
             subprocess.run([str(folder / "test")], cwd=folder, check=True)
 

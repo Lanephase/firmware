@@ -83,7 +83,7 @@ The RGB status light shows ready or waiting (blue), pairing (violet), an active
 link awaiting packets (cyan), receive activity (green), firmware update progress
 (amber) or an error (red). It stays dim and steady. Switch it off in the app's
 Receiver Settings, or omit it from a build with
-`CONFIG_LP_WAVESHARE_147_STATUS_LIGHT=n`. It uses the onboard WS2812B on GPIO8.
+`CONFIG_LP_FEATURE_STATUS_LIGHT=n`. It uses the onboard WS2812B on GPIO8.
 
 ## Headless boards
 
