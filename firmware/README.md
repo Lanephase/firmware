@@ -195,7 +195,7 @@ overriding `LP_BUILD_DIR`. The board catalog selects the matching OTA layout.
 
 | `LP_BOARD` | Board | Differences | Status |
 |---|---|---|---|
-| `xiao-esp32c5` | Seeed XIAO ESP32-C5 | none | tested |
+| `xiao-esp32c5` | Seeed XIAO ESP32-C5 | none | original reference board, tested upstream; the Lanephase changes have not run on it |
 | `waveshare-c5-zero` | Waveshare ESP32-C5-Zero | 4 MB flash, external antenna on GPIO26, no LED | tested by the PR #37 author |
 | `waveshare-c5-lcd-147` | Waveshare ESP32-C5-LCD-1.47 | 4 MiB flash, 172 × 320 ST7789, BOOT key, no touch | development, excluded from distribution |
 | `waveshare-c5-touch-lcd-169` | Waveshare ESP32-C5-Touch-LCD-1.69 | 16 MiB flash, 240 × 280 ST7789V2 display with CST816 touch and Lanephase UI | reference board for touch UI and BLE pairing |
