@@ -12,12 +12,15 @@ and splits the rest after `0x20000` into two equal OTA slots.
 
 | `LP_BOARD` | Board | Flash | Per OTA slot | Hardware differences | Status |
 | --- | --- | ---: | ---: | --- | --- |
-| `waveshare-c5-touch-lcd-169` | [Waveshare ESP32-C5-Touch-LCD-1.69](https://docs.waveshare.com/ESP32-C5-Touch-LCD-1.69) | 16 MiB | 8,064 KiB | 240 × 280 ST7789V2 display, CST816 touch, Lanephase UI | Reference board. The only board enabled for releases and the Lab profile |
+| `waveshare-c5-touch-lcd-169` | [Waveshare ESP32-C5-Touch-LCD-1.69](https://docs.waveshare.com/ESP32-C5-Touch-LCD-1.69) | 16 MiB | 8,064 KiB | 240 × 280 ST7789V2 display, CST816 touch, Lanephase UI | Reference board. The only board enabled for releases |
 | `waveshare-c5-lcd-147` | [Waveshare ESP32-C5-LCD-1.47](https://docs.waveshare.com/ESP32-C5-LCD-1.47) | 4 MiB | 1,920 KiB | 172 × 320 ST7789 display, BOOT key, no touch, RGB status light | Development board, tested on Lanephase hardware and excluded from releases |
 | `xiao-esp32c5` | [Seeed Studio XIAO ESP32-C5](https://www.seeedstudio.com/Seeed-Studio-XIAO-ESP32C5-p-6609.html) | 8 MiB | 3,968 KiB | Default build board | Original CITS-to-go reference board, tested upstream. Lanephase changes have not run on it |
 | `waveshare-c5-zero` | [Waveshare ESP32-C5-Zero](https://www.waveshare.com/esp32-c5-zero.htm) | 4 MiB | 1,920 KiB | External IPEX antenna on GPIO26, no LED | Tested upstream ([CITS-to-go](https://codeberg.org/sascha8a/cits-to-go) #37). Lanephase changes have not run on it |
 | `joyit-sbc-esp32c5` | [joy-it SBC-ESP32-C5](https://joy-it.net/en/products/SBC-ESP32-C5) | 4 MiB | 1,920 KiB | No LED (WS2812). Conservative 4 MiB limit | Untested |
 | `otm-i5r-r1` | [OpenTrafficMap receiver node](https://opentrafficmap.org/) | 8 MiB | 3,968 KiB | No LED (WS2812-type chain) | Untested |
+
+Every board offers the Community, Lab and Production profiles. The 4 MiB
+boards fit the Lab image with at least 10 % of an OTA slot to spare.
 
 Connect an antenna to the Zero before powering it. On the joy-it board use
 the USB-C port labelled USB, not UART. On the OpenTrafficMap node use the

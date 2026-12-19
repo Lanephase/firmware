@@ -37,7 +37,9 @@ class BoardIdentity(unittest.TestCase):
         self.descriptor(board, lab=board, success=False)
         self.descriptor(board, opened=board, lab=board, production=board, success=False)
         other = "xiao-esp32c5"
-        self.descriptor(other, opened=other, lab=other, success=False)
+        lab = hashlib.sha256(("lab:" + other).encode()).hexdigest()[:12]
+        self.assertEqual(self.descriptor(other, opened=other, lab=other), "0.7.1@" + lab)
+        self.descriptor(other, opened=other, lab=board, success=False)
 
     def test_lab_rejects_stale_broadcast_only_capture(self):
         with tempfile.TemporaryDirectory() as work:

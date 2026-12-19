@@ -9,8 +9,10 @@ shift
 modes=()
 while (($#)) && [[ $1 != -- ]]; do modes+=("$1"); shift; done
 [[ ${1:-} == -- ]] && shift
-lab_board=$(python3 -c 'import json; print(*[b["id"] for b in json.load(open("images.json"))["boards"] if "lab" in b["contract"]["profiles"]])')
-[[ $lab_board =~ ^[a-z0-9-]+$ ]] || { echo "Expected exactly one Lab board, got '$lab_board'" >&2; exit 2; }
+# The host build only checks that a Lab board is set. Use the reference board:
+# the first Lab board enabled for release, else the first Lab board.
+lab_board=$(python3 -c 'import json; b=[b for b in json.load(open("images.json"))["boards"] if "lab" in b["contract"]["profiles"]]; b.sort(key=lambda x: x["releaseEnabled"] is not True); print(b[0]["id"] if b else "")')
+[[ $lab_board =~ ^[a-z0-9-]+$ ]] || { echo "Expected a Lab board, got '$lab_board'" >&2; exit 2; }
 rx_config=$(mktemp "${TMPDIR:-/tmp}/rx-only.XXXXXXXX")
 trap 'rm -f "$rx_config"' EXIT
 printf '%s\n' CONFIG_LP_RX_ONLY=y > "$rx_config"
