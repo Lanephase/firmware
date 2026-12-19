@@ -158,8 +158,8 @@ COMMUNITY_BUILD="build-release-lanephase-$BOARD-open-ota"
 LAB_BUILD="build-release-lanephase-$BOARD-lab"
 ```
 
-Community and Production are receive-only. Lab is currently limited to the
-Waveshare Touch 1.69. Changing Community ↔ Lab requires a deliberate USB
+Community and Production are receive-only. Every board offers the Lab profile.
+Official signed Lab images exist only for boards with `releaseEnabled`. Changing Community ↔ Lab requires a deliberate USB
 installation with a compatible partition layout. Both software profiles
 require separate RSA keys. Verify cross-profile rejection in both directions.
 

@@ -44,3 +44,7 @@ class Contract(unittest.TestCase):
         bad["contract"]["profiles"]["production"].append("recovery")
         with self.assertRaises(ValueError):
             bc.validate([bad])
+        bad = deepcopy(self.board)
+        del bad["contract"]["profiles"]["lab"]
+        with self.assertRaises(ValueError):
+            bc.validate([bad])

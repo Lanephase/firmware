@@ -8,6 +8,8 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 METHODS = {"community": ["ble", "usb", "recovery"], "lab": ["ble", "usb", "recovery"],
            "production": ["ble", "usb"]}
+# Every board offers the Lab profile. Signing and distribution stay gated by
+# releaseEnabled, so this does not publish anything for an unqualified board.
 
 
 def validate(boards):
@@ -25,8 +27,8 @@ def validate(boards):
                 or not b["manufacturer"] or not b["hints"]["en"] or not b["name"]
                 or b["chip"] != "ESP32-C5" or b["flashMiB"] not in (4, 8, 16)
                 or type(b["releaseEnabled"]) is not bool or type(c["developmentCertificates"]) is not bool
-                or not c["profiles"] or any(k not in METHODS or v != METHODS[k]
-                                            for k, v in c["profiles"].items())):
+                or "lab" not in c["profiles"] or any(k not in METHODS or v != METHODS[k]
+                                                     for k, v in c["profiles"].items())):
             raise ValueError(f"Invalid or duplicate board contract: {name}")
         ids.add(name)
         codes.add(s["code"])

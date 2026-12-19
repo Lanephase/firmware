@@ -5,8 +5,8 @@ This page describes how Lab firmware behaves. The byte layouts are in the
 is tracked in the [ETSI audit](ETSI-AUDIT.md). The optional experimental counter
 probe is described in [CCA measurement](CCA.md).
 
-Only the `lab` variant is a signed Lab receiver, currently on the Waveshare
-Touch LCD 1.69 only.
+Only the `lab` variant is a signed Lab receiver. Every board in the catalog
+offers it. Official signing is limited to boards enabled for release.
 The `development` variant also accepts TX requests for bench work. The
 `rx-only` variant omits the private C-ITS TX adapter and rejects TX requests on
 both transports. Build it in its own directory and check `CONFIG_LP_RX_ONLY=y`.
