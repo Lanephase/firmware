@@ -68,7 +68,6 @@ class ImageMatrix(unittest.TestCase):
         self.assertEqual(job['board']['manufacturer'], 'Waveshare')
         self.assertEqual(job['file'], 'lanephase-firmware-waveshare-c5-touch-lcd-169-v1.0.0.bin')
         settings = build_images.expected_settings(build_images.fragments(job))
-        self.assertIn('CONFIG_ESPTOOLPY_FLASHSIZE="16MB"', settings)
         self.assertIn('# CONFIG_LP_LED_ENABLED is not set', settings)
 
     def test_manifest_includes_offsets_and_lengths_from_flash_arguments(self):

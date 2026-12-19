@@ -6,6 +6,9 @@ import subprocess
 import sys
 import tomllib
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "firmware" / "scripts"))
+import variants  # noqa: E402
+
 
 def semver(text):
     if not re.fullmatch(r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)", text):
@@ -44,18 +47,8 @@ def profiles(catalog, defaults):
         raise ValueError("Board defaults and catalog disagree")
     if any(not re.fullmatch("[a-z0-9-]+", b) for b in boards):
         raise ValueError("Invalid board ID")
-    jobs = []
-    for board in catalog["boards"]:
-        channels = board["contract"]["profiles"]
-        modes = ["development"]
-        if "community" in channels:
-            modes.append("open-ota")
-        if "production" in channels and board["releaseEnabled"]:
-            modes.append("production")
-        if "lab" in channels:
-            modes.extend(["rx-only", "lab"])
-        jobs.extend({"board": board["id"], "profile": mode} for mode in modes)
-    return jobs
+    return [{"board": board["id"], "profile": name}
+            for board in catalog["boards"] for name in variants.ci_variants(board)]
 
 
 def main(event, base):

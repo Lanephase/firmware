@@ -1,6 +1,5 @@
 """Generate deterministic, dependency-free bindings. Run with --check in CI."""
 from pathlib import Path
-import csv
 import json
 import sys
 
@@ -33,16 +32,27 @@ for prefix, key in (("CREDENTIAL_OP", "credentialOps"), ("CREDENTIAL_STATUS", "c
     for name, value in spec[key].items():
         c.append(f"#define CTG1_{prefix}_{name.upper()} {value}u")
 c.append("#define CTG1_CREDENTIAL_LENGTHS { " + ", ".join(map(str, spec["credentialLengths"])) + " }")
+# Partition tables follow from the layout slot sizes. Production tables sit
+# behind a partition table at 0x10000 and add the encrypted NVS key partition.
+SYSTEM = {
+    "": [("phy_init", "data", "phy", 0xf000, 0x1000, ""), ("otadata", "data", "ota", 0x10000, 0x2000, "")],
+    "-production": [("phy_init", "data", "phy", 0x17000, 0x1000, ""), ("otadata", "data", "ota", 0x18000, 0x2000, ""),
+                    ("nvs_keys", "data", "nvs_keys", 0x1a000, 0x1000, "encrypted")],
+}
+tables = {}
 for capacity, (layout, size) in spec["layouts"].items():
     assert size == int(capacity)*524288-0x20000 and layout == 256+int(capacity)
     c.append(f"#define CTG1_SLOT_{capacity} {size}u")
-    for mode in ("", "-production"):
+    for mode, system in SYSTEM.items():
         suffix = "" if capacity == "8" else f"-{capacity}mb"
-        table = firmware / f"partitions{mode}{suffix}.csv"
-        rows = {r[0]: (int(r[3], 0), int(r[4], 0)) for r in csv.reader(table.read_text().splitlines()) if r and not r[0].startswith("#")}
-        assert rows["ota_0"] == (0x20000, size)
-        assert rows["ota_1"] == (0x20000+size, size)
-        assert rows["nvs"] == (0x20000+2*size, 0x20000)
+        rows = system + [("ota_0", "app", "ota_0", 0x20000, size, ""),
+                         ("ota_1", "app", "ota_1", 0x20000+size, size, ""),
+                         ("nvs", "data", "nvs", 0x20000+2*size, 0x20000, "")]
+        lines = [banner.replace("//", "#"),
+                 "# Shared 128 KiB NVS follows both equal OTA slots. See the guide before migration.",
+                 "# Name, Type, SubType, Offset, Size, Flags"]
+        lines += [f"{name}, {kind}, {sub}, {offset:#x}, {length:#x}, {flags}".rstrip() for name, kind, sub, offset, length, flags in rows]
+        tables[firmware / f"partitions{mode}{suffix}.csv"] = lines
 rs = [banner]
 sw = [banner, "enum CTG1 {"]
 def constant(name, value, kind):
@@ -91,7 +101,7 @@ for prefix,key in (("credential_op","credentialOps"),("credential_status","crede
 lengths=spec["credentialLengths"]
 rs.append(f'pub const CREDENTIAL_LENGTHS: [usize; {len(lengths)}] = {lengths};')
 sw.extend([f'  static let credentialLengths = {lengths}', '}'])
-for path,lines in [(firmware/"main/ctg1.h",c),(firmware/"src/ctg1.rs",rs),(root/"CTG1.swift",sw)]:
+for path,lines in [(firmware/"main/ctg1.h",c),(firmware/"src/ctg1.rs",rs),(root/"CTG1.swift",sw), *tables.items()]:
     data="\n".join(lines)+"\n"
     if "--check" in sys.argv:
         if path.read_text()!=data:

@@ -8,10 +8,10 @@ trap 'rm -rf "$work"' EXIT
 version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')
 case "$1" in
   open-ota|lab)
-    python3 scripts/build_images.py --ci-all-boards --"$1" --version "$version" --board "$LP_BOARD" --out "$work/images"
-    profile=community
-    if [[ "$1" == lab ]]; then profile=lab; else bash scripts/ci_open_ota.sh "$work"; fi
-    python3 scripts/ci_lpfw.py --build "$profile" "build-release-lanephase-$LP_BOARD-$1" --version "$version" --board "$LP_BOARD"
+    python3 scripts/build_images.py --ci-all-boards --variant "$1" --version "$version" --board "$LP_BOARD" --out "$work/images"
+    if [[ "$1" == open-ota ]]; then bash scripts/ci_open_ota.sh "$work"; fi
+    python3 scripts/ci_lpfw.py --build "$(python3 scripts/variants.py product "$1")" \
+      "build-release-lanephase-$LP_BOARD-$1" --version "$version" --board "$LP_BOARD"
     ;;
   development)
     python3 scripts/build_images.py --ci-all-boards --version "$version" --board "$LP_BOARD" --out "$work/images"

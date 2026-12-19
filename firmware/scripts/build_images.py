@@ -12,9 +12,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+import variants
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FIRMWARE = "lanephase"
 MANIFEST_NAME = "firmware-manifest.json"
+# Production images need Secure Boot provisioning and are built with scripts/build.sh.
+VARIANTS = ("development", "open-ota", "lab")
 SCHEMA = 1
 
 
@@ -79,29 +83,27 @@ def check_sdkconfig(sdkconfig, files):
         raise SystemExit(f"{sdkconfig} ignored board settings: {missing}")
 
 
-def build(job, out, open_ota=False, lab=False):
+def build(job, out, variant="development"):
     board, firmware = job["board"]["id"], job["firmware"]["id"]
-    job["build_suffix"] = "-lab" if lab else "-open-ota" if open_ota else ""
+    job["build_suffix"] = "" if variant == "development" else "-" + variant
     build_dir = ROOT / (f"build-release-{firmware}-{board}" + job["build_suffix"])
     subprocess.run(["rm", "-rf", str(build_dir)], check=True)
-    defaults = ["sdkconfig.defaults"] + [str(f.relative_to(ROOT)) for f in fragments(job)]
-    extra = []
-    if open_ota:
-        defaults.append("variants/lab.defaults" if lab else "variants/open-ota.defaults")
-        extra = ["-D", f"LP_OPEN_BOARD={board}"]
-        if lab:
-            extra += ["-D", f"LP_LAB_BOARD={board}"]
+    defaults = variants.fragments(board, variant)
+    if job["firmware"].get("sdkconfig"):
+        defaults.insert(2, job["firmware"]["sdkconfig"])
+    extra = variants.cmake_args(board, variant)
     subprocess.run(["idf.py", *extra, "-B", str(build_dir), "-D", "IDF_TARGET=esp32c5",
                     "-D", f"SDKCONFIG={build_dir}/sdkconfig",
                     "-D", f"SDKCONFIG_DEFAULTS={';'.join(defaults)}", "build"],
                    cwd=ROOT, check=True)
-    check_sdkconfig(build_dir / "sdkconfig", fragments(job))
-    merge(job, out, build_dir, open_ota, lab)
+    check_sdkconfig(build_dir / "sdkconfig", [*fragments(job), build_dir / "lp_storage.defaults"])
+    merge(job, out, build_dir, variant)
 
 
-def merge(job, out, build_dir, open_ota, lab=False):
-    if open_ota:
-        check_sdkconfig(build_dir / "sdkconfig", [ROOT / ("variants/lab.defaults" if lab else "variants/open-ota.defaults")])
+def merge(job, out, build_dir, variant="development"):
+    entry = variants.table()[variant]
+    if variants.signed(entry):
+        check_sdkconfig(build_dir / "sdkconfig", [ROOT / "variants" / entry["fragment"]])
         actual = set((build_dir / "sdkconfig").read_text().splitlines())
         required = {"CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y", "CONFIG_LP_AUTO_PAIR_UNOWNED=y",
                     "# CONFIG_SECURE_FLASH_ENC_ENABLED is not set", "CONFIG_SECURE_SIGNED_ON_UPDATE=y"}
@@ -150,12 +152,12 @@ def main():
                         help="Compile unqualified inputs for CI only. Signing and release gates still apply.")
     parser.add_argument("--version", required=True)
     parser.add_argument("--out", required=True, type=Path)
-    parser.add_argument("--open-ota", action="store_true", help="Build software-verified signed OTA inputs")
-    parser.add_argument("--lab", action="store_true", help="Build signed Lab inputs for an eligible board")
+    parser.add_argument("--variant", default="development", choices=VARIANTS,
+                        help="open-ota and lab build software-verified signed OTA inputs")
     parser.add_argument("--board", help="Build one catalog board (default: all)")
     args = parser.parse_args()
-    if args.lab and (args.open_ota or not args.board):
-        parser.error("--lab requires one board and excludes --open-ota")
+    if args.variant == "lab" and not args.board:
+        parser.error("--variant lab requires one board")
     catalog = json.loads((ROOT / "images.json").read_text())
     jobs = plan(catalog, args.version)
     if not args.ci_all_boards:
@@ -163,9 +165,9 @@ def main():
         jobs = [job for job in jobs if job["board"]["id"] in eligible]
         if not jobs:
             parser.error("No boards enabled for release")
-    if args.open_ota or args.lab:
-        channel = "lab" if args.lab else "community"
-        jobs = [j for j in jobs if channel in j["board"]["contract"]["profiles"]]
+    product = variants.table()[args.variant].get("product")
+    if product:
+        jobs = [j for j in jobs if product in j["board"]["contract"]["profiles"]]
         if not jobs:
             parser.error("No compatible boards")
     args.out.mkdir(parents=True, exist_ok=True)
@@ -176,7 +178,7 @@ def main():
     out = args.out.resolve()
     for job in jobs:
         print(f"Building {job['file']}", flush=True)
-        build(job, out, args.open_ota or args.lab, args.lab)
+        build(job, out, args.variant)
     (out / MANIFEST_NAME).write_text(
         json.dumps(manifest(catalog, jobs, out, args.version), indent=2) + "\n")
     print(f"Wrote {len(jobs)} images and {MANIFEST_NAME} to {out}")

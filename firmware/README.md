@@ -28,8 +28,8 @@ Embassy's custom executor integration is described in its
 
 - **Board** (`LP_BOARD`): the hardware, defined in `images.json` and
   `boards/<id>.defaults`. The default is `xiao-esp32c5`.
-- **Variant** (`LP_VARIANT`): an optional sdkconfig fragment from `variants/`.
-  Without a variant the build is `development`. The variants are `rx-only`,
+- **Variant** (`LP_VARIANT`): an entry of `variants/variants.json`, usually with
+  an sdkconfig fragment from `variants/`. Without a variant the build is `development`. The variants are `rx-only`,
   `open-ota`, `lab` and `production`.
 - **Receiver profile**: the security profile the running image reports.
   Profile 0 is development, profile 1 is a software-verified signed OTA image
@@ -84,7 +84,7 @@ builds **only the Rust archive**, not a flashable image.
 | Variable | Default | Effect |
 | --- | --- | --- |
 | `LP_BOARD` | `xiao-esp32c5` | Board for building and flashing |
-| `LP_VARIANT` | none (development) | Variant fragment from `variants/` |
+| `LP_VARIANT` | `development` | Variant from `variants/variants.json` |
 | `LP_BUILD_DIR` | see below | Exact build directory. Use one per board and variant |
 | `LP_BUILD_ROOT` | unset | Parent directory; the build uses `<root>/<board>[+variant]` (Nix sets it to `build-nix`) |
 | `LP_TEST_TRACE_DIR` | unset | Lets the Lab host test write its JSON Lines trace |
@@ -176,7 +176,9 @@ the [production guide](PRODUCTION.md).
 
 ### Storage and migration
 
-The board selects a partition table for 4, 8 or 16 MiB. The first application
+`flashMiB` in `images.json` is the only flash size setting. The build writes it,
+with the matching partition table, into a generated sdkconfig fragment that
+comes last. `protocol/ctg1/generate.py` generates the tables for 4, 8 or 16 MiB. The first application
 starts at `0x20000`, the second halfway through flash, and both slots have the
 same size. The last 128 KiB form one shared NVS partition. Factory profiles add
 a separate encrypted NVS key partition.
@@ -214,8 +216,11 @@ A board build layers `sdkconfig.defaults`, `boards/<board>.defaults` and, when
 set, `variants/<variant>.defaults`. Each board and variant gets its own build
 directory and sdkconfig, and the catalog selects the matching partition layout.
 `images.json` lists every board and the single `lanephase` firmware that runs
-on them. Variants are not catalog entries. `scripts/board.sh` maps the signing
-variants to their CMake settings:
+on them. Variants are not catalog entries. `variants/variants.json` is the only
+variant table: it names each fragment, receiver profile and CMake setting, the
+signing product, release image modes and the CI selection. `scripts/variants.py`
+reads it for `board.sh`, `build_images.py`, the signing and release tools and
+the CI matrix:
 
 | Variant | Adds | CMake settings | Receiver profile |
 | --- | --- | --- | --- |

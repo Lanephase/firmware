@@ -140,6 +140,7 @@ producer with the original request ID, that pool exhaustion rejects only the
 request that did not fit, that DCC wait codes count down with elapsed time and
 that the receiver profile is unchanged afterwards. With `LP_TEST_TRACE_DIR` set,
 the test writes a JSON Lines trace that depends only on the build configuration
-and the virtual clock. CI runs it for the default, Lab and receive-only builds,
+and the virtual clock. `scripts/host_modes.sh TRACE_ROOT default lab rx-only`
+runs the default, Lab and receive-only builds. CI runs it,
 repeats each run, requires identical traces and keeps them as the
 `firmware-host-traces` artifact.

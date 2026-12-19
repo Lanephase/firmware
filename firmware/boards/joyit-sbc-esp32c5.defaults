@@ -1,6 +1,3 @@
-# joy-it SBC-ESP32-C5. Flash size is not published, so build for the 4 MB minimum.
-# CONFIG_ESPTOOLPY_FLASHSIZE_8MB is not set
-CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
-CONFIG_ESPTOOLPY_FLASHSIZE="4MB"
+# joy-it SBC-ESP32-C5. Flash size is not published; images.json selects the 4 MB minimum.
 # The RGB LED (GPIO27) is addressable; a plain GPIO pulse cannot drive it.
 # CONFIG_LP_LED_ENABLED is not set

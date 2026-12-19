@@ -15,14 +15,17 @@ class Storage(unittest.TestCase):
                 name = board["id"]
                 with self.subTest(board=name, factory=factory), tempfile.TemporaryDirectory() as work:
                     probe = Path(work) / "probe.cmake"
-                    probe.write_text('include(board_identity.cmake)\ninclude(storage.cmake)\n'
+                    probe.write_text(f'include("{ROOT}/board_identity.cmake")\ninclude("{ROOT}/storage.cmake")\n'
                                      'message("TABLE=${layout}")\n')
-                    result = subprocess.run(["cmake", f"-DSDKCONFIG_DEFAULTS=boards/{name}.defaults",
+                    result = subprocess.run(["cmake", f"-DSDKCONFIG_DEFAULTS={ROOT}/boards/{name}.defaults",
                                              "-DLP_PRODUCTION_BOARD=" + (name if factory else ""),
-                                             "-P", str(probe)], cwd=ROOT, capture_output=True,
+                                             "-P", str(probe)], cwd=work, capture_output=True,
                                             text=True, check=True)
                     layout = result.stderr.split("TABLE=")[-1].strip()
-                    self.assertIn(f'"{layout}.csv"', (ROOT / "layouts" / (layout + ".defaults")).read_text())
+                    fragment = (Path(work) / "lp_storage.defaults").read_text().splitlines()
+                    self.assertIn(f'CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="{layout}.csv"', fragment)
+                    self.assertIn(f'CONFIG_ESPTOOLPY_FLASHSIZE="{board["flashMiB"]}MB"', fragment)
+                    self.assertIn(f'CONFIG_ESPTOOLPY_FLASHSIZE_{board["flashMiB"]}MB=y', fragment)
                     rows = {}
                     end = 0x11000 if factory else 0x9000
                     with (ROOT / (layout + ".csv")).open() as source:

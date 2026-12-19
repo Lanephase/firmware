@@ -1,0 +1,22 @@
+{
+  "development": {"profile": 0, "recoveryMode": "recovery", "ci": {"requires": []}},
+  "rx-only": {"profile": 0, "fragment": "rx-only.defaults", "ci": {"requires": ["lab"]}},
+  "open-ota": {
+    "profile": 1, "fragment": "open-ota.defaults", "product": "community",
+    "cmake": ["LP_OPEN_BOARD"], "digestPrefix": "open:",
+    "otaMode": "open-ota", "recoveryMode": "open-recovery",
+    "ci": {"requires": ["community"]}
+  },
+  "lab": {
+    "profile": 1, "fragment": "lab.defaults", "product": "lab",
+    "cmake": ["LP_OPEN_BOARD", "LP_LAB_BOARD"], "digestPrefix": "lab:",
+    "otaMode": "lab-ota", "recoveryMode": "lab-recovery",
+    "ci": {"requires": ["lab"]}
+  },
+  "production": {
+    "profile": 2, "fragment": "production.defaults", "product": "production",
+    "cmake": ["LP_PRODUCTION_BOARD"], "digestPrefix": "",
+    "otaMode": "ota",
+    "ci": {"requires": ["production"], "releaseEnabled": true}
+  }
+}
