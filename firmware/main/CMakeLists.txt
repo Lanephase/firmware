@@ -133,7 +133,7 @@ if(CONFIG_LP_UI)
         VERBATIM)
     target_sources(${COMPONENT_LIB} PRIVATE ${tables})
     target_include_directories(${COMPONENT_LIB} PRIVATE "${catalog_dir}")
-    target_sources(${COMPONENT_LIB} PRIVATE ui/model.c ui/ui.c
+    target_sources(${COMPONENT_LIB} PRIVATE ui/model.c ui/state.c ui/widgets.c ui/menu.c ui/compact.c ui/ui.c
         ui/fonts/lp_12.c ui/fonts/lp_14.c ui/fonts/lp_16.c ui/fonts/lp_20.c ui/fonts/lp_24.c)
     target_add_binary_data(${COMPONENT_LIB} "ui/lanephase_mark.rgb565" BINARY)
 endif()
