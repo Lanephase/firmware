@@ -1,9 +1,19 @@
 # Receiver UI
 
 The UI renders firmware state; it owns no protocol or radio logic. `model.c`
-reduces firmware events to a display state. `ui.c` lays that state out with
-LVGL on a 240 × 280 reference canvas and scales it to the dimensions the board
-reports. Neither file references board pins or the touch controller. The
+reduces firmware events to a display state. The LVGL layer lays that state out
+on a 240 × 280 reference canvas and scales it to the dimensions the board
+reports:
+
+- `state.c` holds the state other tasks publish (pairing, packet rate, OTA
+  progress) and the board's capabilities.
+- `widgets.c` has the scaled drawing primitives and the pairing QR code.
+- `ui.c` draws the screens, reads touch and keys and refreshes the view.
+- `menu.c` is the settings menu, as touch pages and as the key menu.
+- `compact.c` lays out the narrow key-driven panels.
+
+`ui_internal.h` is shared by these files only. None of them references board
+pins or the touch controller. The
 operator view of each board is in [docs/BOARDS.md](../../../docs/BOARDS.md).
 
 A board enables the UI in its sdkconfig fragment and implements

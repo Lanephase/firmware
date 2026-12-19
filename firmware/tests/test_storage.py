@@ -5,6 +5,8 @@ import subprocess
 import tempfile
 import unittest
 
+C_SOURCES = Path(__file__).resolve().parent / "c"
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -47,18 +49,7 @@ class Storage(unittest.TestCase):
                     self.assertEqual(rows["ota_1"], (end // 2, rows["ota_0"][1]))
 
     def test_lab_write_reserve(self):
-        program = """
-#include "nvs_budget.h"
-#include <assert.h>
-int main(void) {
-    assert(!lab_write_fits(0, 309));
-    assert(!lab_write_fits(533, 309));
-    assert(lab_write_fits(534, 309));
-    assert(lab_write_fits(546, 512));
-    assert(!lab_write_fits(4096, 513));
-    assert(!lab_write_fits(4096, 0));
-}
-"""
+        program = (C_SOURCES / "nvs_budget.c").read_text()
         with tempfile.TemporaryDirectory() as work:
             exe = Path(work) / "budget"
             subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-I", ROOT / "main",
