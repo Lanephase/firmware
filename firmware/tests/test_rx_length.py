@@ -5,7 +5,7 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCE = (ROOT / "main/platform.c").read_text()
+SOURCE = (ROOT / "main/radio.c").read_text()
 
 
 class RxLengthTest(unittest.TestCase):

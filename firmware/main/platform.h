@@ -3,6 +3,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
+/* Largest decoded CTG1 output record (capture header, packet, CRC) and its
+ * COBS encoding with the trailing delimiter. Both transports size slots so.
+ * Expand only where sdkconfig.h is included. */
+#define LP_DECODED_MAX (32 + CONFIG_LP_MAX_PACKET_BYTES + 4)
+#define LP_ENCODED_MAX (LP_DECODED_MAX + LP_DECODED_MAX / 254 + 2)
+
 /* Free output slots that USB and BLE keep for control records. */
 #define LP_OUTPUT_CONTROL_RESERVE 2u
 

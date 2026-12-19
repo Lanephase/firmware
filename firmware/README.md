@@ -243,7 +243,7 @@ and check the generated firmware and flash arguments against the board's hardwar
 
 | Existing feature | Rust implementation |
 |---|---|
-| C5 802.11p capture at 5900 MHz by default | Same PHY setup and metadata extraction in `main/platform.c` |
+| C5 802.11p capture at 5900 MHz by default | Same PHY setup and metadata extraction in `main/radio.c` |
 | Broadcast-only filtering, optional unicast | Rust callback admission, same Kconfig switch |
 | Full raw frame capture without FCS | Same C5 `dump_len` path; non-HE fallback subtracts four FCS bytes |
 | RSSI, receive state/type, timestamp, sequence | Same CTG1 type 1 header and CRC-32/IEEE |

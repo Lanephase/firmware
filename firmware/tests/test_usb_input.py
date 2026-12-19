@@ -5,19 +5,19 @@ import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-PLATFORM = (ROOT / "main/platform.c").read_text()
+PLATFORM = (ROOT / "main/platform.h").read_text() + (ROOT / "main/usb_link.c").read_text()
 USB_PACKET = 64  # USB Serial/JTAG full-speed bulk packet, read by the ISR at once.
 
 
 def macro(name, packet_bytes):
-    """Evaluate one of the integer size macros from platform.c."""
+    """Evaluate one of the integer size macros from platform.h or usb_link.c."""
     match = re.search(rf"^#define {name} (.+)$", PLATFORM, re.M)
     if not match:
         raise AssertionError(f"{name} is not defined")
     expression = match.group(1)
     expression = re.sub(r"/\*.*?\*/", "", expression)
     expression = expression.replace("CONFIG_LP_MAX_PACKET_BYTES", str(packet_bytes))
-    for other in ("DECODED_MAX", "ENCODED_MAX"):
+    for other in ("LP_DECODED_MAX", "LP_ENCODED_MAX"):
         if other in expression and other != name:
             expression = expression.replace(other, str(macro(other, packet_bytes)))
     return eval(expression.replace("/", "//"), {"__builtins__": {}})
@@ -41,7 +41,7 @@ class UsbInputTest(unittest.TestCase):
                 # The ISR drops a whole USB packet when it does not fit, so one
                 # complete request plus the next packet must fit at once.
                 self.assertGreaterEqual(buffer, request + USB_PACKET)
-                self.assertGreaterEqual(buffer, 2 * macro("ENCODED_MAX", packet))
+                self.assertGreaterEqual(buffer, 2 * macro("LP_ENCODED_MAX", packet))
 
 
 if __name__ == "__main__":
