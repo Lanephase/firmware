@@ -61,13 +61,12 @@ components. The manifest binds component sizes and SHA-256 digests, board,
 artwork, tag, minimum app version, CTG1 major version, profile and capabilities.
 Ed25519 authenticates the exact JSON bytes. Each application also carries
 the ESP-IDF RSA signature for its own profile. The packager verifies that
-signature before signing the manifest. Apple and browser clients pin the
-Ed25519 key. The installed receiver checks its own RSA trust anchor on OTA.
+signature before signing the manifest. Clients pin the Ed25519 key. The
+installed receiver checks its own RSA trust anchor on OTA.
 
-The macOS manager and browser support deliberate manual installation of a
-Community or Lab package. The browser only offers manual installation.
-The Mac also supports offline installation from an LPFW file. The firmware
-manager identifies a running receiver before downloading a USB update.
+A client may offer deliberate manual installation of a Community or Lab
+package, including offline installation from an LPFW file. It identifies a
+running receiver before downloading a USB update.
 BLE and USB updates require matching profile and board hash, a newer version,
 a compatible layout and permission. Production has no recovery payload.
 An app must check live receiver capabilities independently of package metadata.
@@ -170,13 +169,16 @@ Keep the report and hardware logs outside the package. See
 [the validator](../firmware/scripts/qualification.py) and its
 [synthetic test](../firmware/tests/test_qualification.py) for exact JSON keys.
 Use schema 1 with tag, SHA-256 of the signed index bytes and of
-`protocol/ctg1/schema.json`. Include one physical run for each indexed board,
-image and Apple platform. Supply device revision, OS version, app and previous
+`protocol/ctg1/schema.json`, and of the client matrix. The client project
+supplies that matrix (`--clients`); it names the client platforms and which
+checks each adds or omits. Every check runs on at least one platform.
+Include one physical run for each indexed board, image and client platform.
+Supply device revision, OS version, app and previous
 distributed app build identifiers (e.g. 0.1.0+1), legacy receiver version and
 the digest of a nonempty private log named <sha256>.log next to the report.
 Only record actual passes. Test the previous app with this candidate, the
 candidate app with a supported previous receiver and an incompatible receiver.
-Test USB recovery on macOS only. For recovery images interrupt a transfer,
+For recovery images interrupt a transfer,
 reconnect and verify safe recovery. OTA requires rollback and wrong-image checks.
 Reviewers must authenticate logs and check the builds against distribution records.
 The upload tool checks completeness and hashes. GitHub manual publication and

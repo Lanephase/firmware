@@ -29,7 +29,7 @@ unit needs an authorized migration and re-enrollment before using that layout.
   minimum heap and stack margin, and an extended capture on each released board.
   On the Waveshare 1.69-inch board, qualify the panel orientation and
   colors, touch hit targets and wake behavior, and QR readability on the
-  actual display. Verify iPhone enrollment end to end. Production enrollment
+  actual display. Verify client enrollment end to end. Production enrollment
   still requires USB authorization; the touch interface cannot replace the
   owner.
 
@@ -46,7 +46,8 @@ success. Verify both power-loss behavior and rollback on a dedicated test unit.
 For over-the-air updates, install `bleak` in a Python 3.11 or newer environment
 on the enrolled maintenance computer and run
 `python3 scripts/update_ble.py DEVICE SIGNED_APP.bin`. Use the
-receiver's Bluetooth address or its macOS Bluetooth UUID. The transfer uses
+receiver's Bluetooth address, or the UUID the host assigns where the
+operating system hides addresses. The transfer uses
 the encrypted owner connection and reserves the inactive slot for that
 connection. Disconnecting or timing out aborts staging. On success, restart
 the receiver so that rollback-aware startup checks run.

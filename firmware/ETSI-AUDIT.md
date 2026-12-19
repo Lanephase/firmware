@@ -23,8 +23,8 @@ the original baseline. The RF and calibration evidence remains outstanding.
 
 Baseline: [Lanephase/firmware, a9a9048](https://github.com/Lanephase/firmware/tree/a9a9048cb5181b7ac29128a4eb216a5a00a04b91/firmware).
 Local candidate: 0.7.1. The review covers CTG1, the Rust executor and C
-ESP-IDF 6.1.1 radio adapter, the board/OTA boundary and the Swift client
-contract. Android message generation and the proprietary Espressif binary
+ESP-IDF 6.1.1 radio adapter, the board/OTA boundary and the client
+contract. Host-side message generation and the proprietary Espressif binary
 implementation were outside this source review. No OTA key or ITS credential
 was accessed. The standards below identify the editions and clauses inspected.
 
