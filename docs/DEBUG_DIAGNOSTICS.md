@@ -60,3 +60,16 @@ The decoded record has a fixed 112-byte header followed by the normal CTG1 CRC-3
 Link flag bits are USB connected (`0x01`), BLE connected (`0x02`), BLE notifications enabled (`0x04`) and BLE link secured (`0x08`). PHY values follow the controller/NimBLE values: 1 = LE 1M, 2 = LE 2M, 3 = LE Coded.
 
 The 1 Hz timer only signals the Embassy statistics task; encoding and transport submission never run in the ESP timer callback.
+
+## Host scripts
+
+The scripts in `firmware/scripts/` share the CTG1 framing in `ctg1.py`, which
+reads frame types and header lengths from `protocol/ctg1/schema.json`.
+
+| Script | Purpose |
+| --- | --- |
+| `monitor_stats.py PORT` | Prints the statistics record above; optionally submits a PCAP packet repeatedly (`--tx-pcap`). |
+| `receive_trace.py PORT DIR` | Read-only capture into `DIR/rx.pcap` (radiotap-free 802.11, link type 105) and `DIR/rx.csv` with sequence, device time, channel, RSSI and capture state. It never sends a command and reports bad, foreign and discontinuous records. |
+| `update_usb.py`, `update_ble.py` | Stage a signed application, see [PRODUCTION.md](../firmware/PRODUCTION.md). |
+| `dcc_sample_bridge.py` | Forwards external busy-time samples to a Lab receiver, see [LAB.md](../firmware/LAB.md). |
+| `cca_probe.py` | Decodes and fits CCA diagnostics, see [CCA.md](../firmware/CCA.md). |

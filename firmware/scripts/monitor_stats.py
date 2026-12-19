@@ -5,45 +5,9 @@ import argparse
 import datetime
 import struct
 import time
-import zlib
 
-
-def cobs_decode(encoded: bytes) -> bytes:
-    decoded = bytearray()
-    offset = 0
-    while offset < len(encoded):
-        code = encoded[offset]
-        offset += 1
-        end = offset + code - 1
-        if code == 0 or end > len(encoded):
-            raise ValueError("malformed COBS record")
-        decoded.extend(encoded[offset:end])
-        offset = end
-        if code < 0xFF and offset < len(encoded):
-            decoded.append(0)
-    return bytes(decoded)
-
-
-def cobs_encode(decoded: bytes) -> bytes:
-    encoded = bytearray(b"\x00")
-    code_offset = 0
-    code = 1
-    for value in decoded:
-        if value == 0:
-            encoded[code_offset] = code
-            code_offset = len(encoded)
-            encoded.append(0)
-            code = 1
-        else:
-            encoded.append(value)
-            code += 1
-            if code == 0xFF:
-                encoded[code_offset] = code
-                code_offset = len(encoded)
-                encoded.append(0)
-                code = 1
-    encoded[code_offset] = code
-    return bytes(encoded)
+import ctg1
+from ctg1 import cobs_decode  # noqa: F401  (kept for importers)
 
 
 def first_pcap_packet(path: str) -> bytes:
@@ -66,21 +30,18 @@ def first_pcap_packet(path: str) -> bytes:
 
 
 def tx_request(request_id: int, packet: bytes, *, compact: bool = False) -> bytes:
-    frame = bytearray(16 + len(packet) + 4)
-    struct.pack_into("<4sBBHIHH", frame, 0, b"CTG1", 1, 2, 16, request_id, len(packet), 3 if compact else 1)
-    frame[16:-4] = packet
-    struct.pack_into("<I", frame, len(frame) - 4, zlib.crc32(frame[:-4]))
+    header = ctg1.prefix("submit") + struct.pack("<IHH", request_id, len(packet), 3 if compact else 1)
     # A leading delimiter discards any partial record left by an interrupted write.
-    return b"\x00" + cobs_encode(frame) + b"\x00"
+    return b"\x00" + ctg1.record(header + packet)
 
 
-def print_statistics(frame: bytes) -> None:
-    if len(frame) != 116 or frame[:6] != b"CTG1\x01\x06":
+def print_statistics(record: bytes) -> None:
+    """Print one statistics frame given as a decoded record (frame and CRC)."""
+    size = ctg1.HEADERS["statistics"]
+    if len(record) != size + ctg1.CRC.size:
         return
-    if struct.unpack_from("<H", frame, 6)[0] != 112:
-        return
-    expected_crc = struct.unpack_from("<I", frame, 112)[0]
-    if zlib.crc32(frame[:112]) != expected_crc:
+    frame = ctg1.unseal(record)
+    if frame is None or not ctg1.is_type(frame, "statistics"):
         return
 
     values = struct.unpack_from("<21I8H2B", frame, 8)

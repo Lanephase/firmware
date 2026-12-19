@@ -6,25 +6,15 @@ from pathlib import Path
 import statistics
 import struct
 import sys
-import zlib
+
+import ctg1
 
 FIELDS = "device,mhz,ticks,sequence,elapsed_us,armed,final,raw0,raw1,admitted_us,reference_us,split".split(",")
 
 
 def decode(record):
-    raw = bytearray()
-    at = 0
-    while at < len(record):
-        end = at + record[at]
-        if end <= at or end > len(record):
-            return None
-        raw.extend(record[at + 1:end])
-        if record[at] < 255 and end < len(record):
-            raw.append(0)
-        at = end
-    if len(raw) != 44 or raw[:8] != b"CTG1\x01\x41\x28\x00":
-        return None
-    if zlib.crc32(raw[:40]) != int.from_bytes(raw[40:], "little"):
+    raw = ctg1.open_record(record)
+    if raw is None or len(raw) != ctg1.HEADERS["cca_probe"] or not ctg1.is_type(raw, "cca_probe"):
         return None
     seq, elapsed, ticks, x, y, busy = struct.unpack_from("<6I", raw, 8)
     return [raw[32:38].hex(), 5860 + 10 * raw[38], ticks, seq, elapsed, raw[39] & 1,

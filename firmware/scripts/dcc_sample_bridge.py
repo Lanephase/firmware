@@ -5,43 +5,18 @@ import argparse
 import struct
 import sys
 import time
-import zlib
 
-HEADER = struct.Struct("<4sBBHII")
-CRC = struct.Struct("<I")
-TYPE_CBR_SAMPLE = 0x40
-SAMPLE_WINDOW_US = 100_000
+import ctg1
 
-
-def cobs_record(decoded):
-    output = bytearray(1)
-    code_index = 0
-    code = 1
-    for byte in decoded:
-        if byte == 0:
-            output[code_index] = code
-            code_index = len(output)
-            output.append(0)
-            code = 1
-        else:
-            output.append(byte)
-            code += 1
-            if code == 0xFF:
-                output[code_index] = code
-                code_index = len(output)
-                output.append(0)
-                code = 1
-    output[code_index] = code
-    output.append(0)
-    return bytes(output)
+SAMPLE = struct.Struct("<II")
+SAMPLE_WINDOW_US = ctg1.SCHEMA["dcc"]["windowUs"]
+assert ctg1.PREFIX.size + SAMPLE.size == ctg1.HEADERS["dcc_sample"]
 
 
 def encode_sample(sequence, busy_us):
     if not 0 <= busy_us <= SAMPLE_WINDOW_US:
         raise ValueError("busy time must be between 0 and 100000 microseconds")
-    header = HEADER.pack(b"CTG1", 1, TYPE_CBR_SAMPLE, HEADER.size, sequence, busy_us)
-    decoded = header + CRC.pack(zlib.crc32(header))
-    return cobs_record(decoded)
+    return ctg1.record(ctg1.prefix("dcc_sample") + SAMPLE.pack(sequence, busy_us))
 
 
 def parse_busy_time(line):

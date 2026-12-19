@@ -6,7 +6,9 @@ import asyncio
 import secrets
 from pathlib import Path
 
-from update_usb import CRC, REQUEST, RESULT, decode_record, encode_record, read_signed_image
+import ctg1
+from ota_image import read_signed_image
+from update_usb import CRC, REQUEST, RESULT, decode_record, encode_record
 
 SERVICE = "6e400001-b5a3-f393-e0a9-e50e24dcca9e"
 WRITE = "6e400002-b5a3-f393-e0a9-e50e24dcca9e"
@@ -28,7 +30,7 @@ class Responses:
                 if not self.discarding and self.result is not None and not self.result.done():
                     response = decode_record(self.pending)
                     if response is not None and response[:5] == (
-                        b"CTG1", 1, 8, RESULT.size, self.request_id
+                        ctg1.MAGIC, ctg1.VERSION, ctg1.TYPES["updated"], RESULT.size, self.request_id
                     ):
                         self.result.set_result(response[5])
                 self.discarding = False
@@ -49,7 +51,7 @@ async def update(client, data):
         request_id += 1
         responses.request_id = request_id
         responses.result = asyncio.get_running_loop().create_future()
-        frame = encode_record(REQUEST.pack(b"CTG1", 1, 7, REQUEST.size,
+        frame = encode_record(REQUEST.pack(ctg1.MAGIC, ctg1.VERSION, ctg1.TYPES["update"], REQUEST.size,
                                           request_id, operation, value) + payload)
         # A leading delimiter lets ABORT recover after an interrupted record.
         if operation == 4:
