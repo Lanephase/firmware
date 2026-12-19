@@ -293,7 +293,7 @@
         "inches": 1.47,
         "touch": false
       },
-      "releaseEnabled": false,
+      "releaseEnabled": true,
       "manufacturer": "Waveshare",
       "settings": {
         "version": 1,
