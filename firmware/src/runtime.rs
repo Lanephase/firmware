@@ -209,7 +209,7 @@ static DCC_STATE: embassy_sync::blocking_mutex::Mutex<Mutex, RefCell<crate::dcc:
     embassy_sync::blocking_mutex::Mutex::new(RefCell::new(crate::dcc::Gate::new()));
 
 // Symbols intentionally retained for debugger inspection without contaminating
-// the Android binary byte stream with logs.
+// the CTG1 byte stream with logs.
 #[no_mangle]
 pub static LP_WIFI_RX_PACKETS: AtomicU32 = AtomicU32::new(0);
 #[no_mangle]

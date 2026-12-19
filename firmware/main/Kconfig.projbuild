@@ -121,12 +121,7 @@ menu "Lanephase Configuration"
         default 4
         help
             Number of bounded raw 802.11 transmit requests that can wait for
-            the radio. A full queue is reported to Android as ESP_ERR_NO_MEM.
-
-    config LP_SERIAL_READ_TIMEOUT_MS
-        int "USB serial read timeout in milliseconds"
-        range 1 1000
-        default 20
+            the radio. A full queue is reported to the host as ESP_ERR_NO_MEM.
 
     config LP_SERIAL_WRITE_TIMEOUT_MS
         int "USB serial write timeout in milliseconds"

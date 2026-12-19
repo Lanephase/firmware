@@ -12,12 +12,16 @@
     "enrolled": [5,16], "statistics": [6,112], "update": [7,20], "updated": [8,16],
     "identity": [9,12], "identified": [10,48], "credential": [11,16], "credentials": [12,16],
     "discover": [13,12], "capabilities": [14,40],
-    "dcc_request": [15,16], "dcc_snapshot": [16,92]
+    "dcc_request": [15,16], "dcc_snapshot": [16,92],
+    "dcc_sample": [64,16], "cca_probe": [65,40]
   },
   "features": {"capture":1,"statistics":2,"lab":4,"certificates":8,"ota":16,"display":32,"dcc_diagnostics":64,"tx_report":128,"mac_ack":256},
   "fields": {"major":[12,2],"minor":[14,2],"compiled":[16,4],"allowed":[20,4],
              "packet":[24,2],"chunk":[26,2],"slot":[28,4],"layout":[32,4],"profile":[36,1]},
   "credentialLengths":[0,97,32,192,72,32,32,32],
+  "credentialOps":{"status":0,"create":1,"read":2,"install":3,"prove":4,"certificates":5,"remove":6,"rotate":7},
+  "credentialStatus":{"ok":0,"session":1,"missing":2,"exists":3,"invalid":4,"storage":5,"crypto":6,"expired":7,"unsupported":8},
+  "updateOps":{"begin":1,"write":2,"finish":3,"cancel":4},
   "maxChunk":1024,
   "errors":{"ok":0,"no_mem":257,"invalid_state":259,"invalid_size":260,"not_supported":262,"timeout":263,"invalid_crc":265},
   "layouts":{"4":[260,1966080],"8":[264,4063232],"16":[272,8257536]},

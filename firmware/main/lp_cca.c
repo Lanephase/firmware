@@ -4,6 +4,7 @@
 #include "sdkconfig.h"
 #include "lp_cca.h"
 #include "platform.h"
+#include "ctg1.h"
 #include "esp_mac.h"
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
@@ -30,7 +31,9 @@ static void put32(uint8_t *dst, uint32_t value) {
 
 static void report(uint32_t elapsed, uint32_t before, uint32_t after,
                    const uint32_t counts[2], uint32_t busy) {
-    uint8_t raw[44] = { 'C', 'T', 'G', '1', 1, 0x41, 40, 0 };
+    uint8_t raw[CTG1_CCA_PROBE_HEADER + 4] = {
+        'C', 'T', 'G', '1', CTG1_FRAME_VERSION, CTG1_TYPE_CCA_PROBE, CTG1_CCA_PROBE_HEADER, 0
+    };
     put32(raw + 8, sequence);
     put32(raw + 12, elapsed);
     put32(raw + 16, CONFIG_LP_CCA_WINDOW);
@@ -40,7 +43,7 @@ static void report(uint32_t elapsed, uint32_t before, uint32_t after,
     memcpy(raw + 32, device, sizeof(device));
     raw[38] = (CONFIG_LP_RX_FREQUENCY_MHZ - 5860) / 10;
     raw[39] = (uint8_t)(before | (after << 1));
-    put32(raw + 40, esp_rom_crc32_le(0, raw, 40));
+    put32(raw + CTG1_CCA_PROBE_HEADER, esp_rom_crc32_le(0, raw, CTG1_CCA_PROBE_HEADER));
     // Fixed small COBS record. Diagnostic output never goes over BLE.
     uint8_t frame[LP_CCA_RECORD_SIZE];
     size_t code = 0, pos = 1;

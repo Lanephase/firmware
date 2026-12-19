@@ -6,12 +6,13 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
+#include "lp_nvs.h"
 #include "nvs.h"
 #include <stdatomic.h>
 #include <string.h>
 
 // Never serialize the native C struct. NVS and GATT use the same five preference bytes.
-static const char ns[] = "lp-control";
+static const char ns[] = LP_NVS_SETTINGS_NAMESPACE;
 static lp_settings_t state = { .revision = 1, .brightness = LP_DEFAULT_BRIGHTNESS,
     .dim = LP_DEFAULT_DIM, .sleep = LP_DEFAULT_SLEEP, .automatic = true, .status_light = true };
 static SemaphoreHandle_t lock;
@@ -99,21 +100,21 @@ bool lp_settings_init(void)
     if (!lock || esp_timer_create(&timer, &reboot) != ESP_OK) return false;
     nvs_handle_t h;
     if (nvs_open(ns, NVS_READWRITE, &h) != ESP_OK) return false;
-    esp_err_t err = nvs_get_u8(h, "reset", &reset);
+    esp_err_t err = nvs_get_u8(h, LP_NVS_SETTINGS_RESET, &reset);
     bool ok = err == ESP_ERR_NVS_NOT_FOUND || (err == ESP_OK && (reset == 2 || reset == 3));
     if (ok && reset == 3) {
 #if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
-        err = nvs_erase_key(h, "prefs-v2");
+        err = nvs_erase_key(h, LP_NVS_SETTINGS_V2);
         ok = err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND;
 #endif
-        err = nvs_erase_key(h, "prefs-v1");
+        err = nvs_erase_key(h, LP_NVS_SETTINGS_V1);
         ok = ok && (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(h) == ESP_OK &&
-             erase_namespace("lp_test") && erase_namespace("lp-ui");
+             erase_namespace(LP_NVS_LAB_NAMESPACE) && erase_namespace(LP_NVS_UI_NAMESPACE);
     }
     uint8_t bytes[9];
     size_t size = sizeof(bytes);
     if (ok) {
-        err = nvs_get_blob(h, "prefs-v1", bytes, &size);
+        err = nvs_get_blob(h, LP_NVS_SETTINGS_V1, bytes, &size);
         if (err == ESP_OK && size == sizeof(bytes) && bytes[4] <= 1) {
             lp_settings_t v = decode(bytes, get32(bytes + 5));
             if (valid(v) && v.revision) state = v;
@@ -124,7 +125,7 @@ bool lp_settings_init(void)
     uint8_t extended[10];
     size_t extended_size = sizeof(extended);
     if (ok) {
-        err = nvs_get_blob(h, "prefs-v2", extended, &extended_size);
+        err = nvs_get_blob(h, LP_NVS_SETTINGS_V2, extended, &extended_size);
         if (err == ESP_OK && extended_size == sizeof(extended)
             && extended[4] <= 1 && extended[9] <= 1) {
             lp_settings_t v = decode(extended, get32(extended + 5));
@@ -148,7 +149,7 @@ bool lp_settings_forgot(void)
 {
     nvs_handle_t h;
     if (nvs_open(ns, NVS_READWRITE, &h) != ESP_OK) return false;
-    bool ok = nvs_erase_key(h, "reset") == ESP_OK && nvs_commit(h) == ESP_OK;
+    bool ok = nvs_erase_key(h, LP_NVS_SETTINGS_RESET) == ESP_OK && nvs_commit(h) == ESP_OK;
     nvs_close(h);
     if (ok) reset = 0;
     return ok;
@@ -175,11 +176,11 @@ static bool set_preferences(lp_settings_t v, bool update_light)
     if (!update_light) v.status_light = state.status_light;
 #if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
     uint8_t bytes[10];
-    const char *key = "prefs-v2";
+    const char *key = LP_NVS_SETTINGS_V2;
     bytes[9] = v.status_light;
 #else
     uint8_t bytes[9];
-    const char *key = "prefs-v1";
+    const char *key = LP_NVS_SETTINGS_V1;
 #endif
     uint8_t previous[5];
     encode(bytes, v);
@@ -211,7 +212,7 @@ static bool command_at(uint8_t command, uint32_t revision)
             nvs_handle_t h;
             ok = nvs_open(ns, NVS_READWRITE, &h) == ESP_OK;
             if (ok) {
-                ok = nvs_set_u8(h, "reset", command) == ESP_OK && nvs_commit(h) == ESP_OK;
+                ok = nvs_set_u8(h, LP_NVS_SETTINGS_RESET, command) == ESP_OK && nvs_commit(h) == ESP_OK;
                 nvs_close(h);
             }
         }

@@ -3,7 +3,7 @@
 //! The CBR input is a measured busy-time value for the immediately preceding
 //! 100 ms window. Missing measurements select the most restrictive δ value.
 
-pub const WINDOW_US: i64 = 100_000;
+pub const WINDOW_US: i64 = crate::protocol::ctg1::DCC_WINDOW_US as i64;
 const MAX_SAMPLE_AGE_US: i64 = WINDOW_US;
 const MIN_SAMPLE_SPACING_US: i64 = 80_000;
 const MAX_SAMPLE_SPACING_US: i64 = 120_000;

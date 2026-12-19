@@ -27,8 +27,6 @@ pub fn tx_report(flags: u16, packet: &[u8]) -> bool {
         && packet[4..10] != packet[10..16]
         && packet[30..34] == [137, 71, 0x12, 0]
 }
-const DCC_SAMPLE_TYPE: u8 = 0x40;
-const DCC_SAMPLE_HEADER: u16 = 16;
 #[path = "ctg1.rs"]
 pub mod ctg1;
 pub use ctg1::{INVALID_CRC, INVALID_SIZE, INVALID_STATE, NOT_SUPPORTED, NO_MEM, OK, TIMEOUT};
@@ -156,22 +154,26 @@ fn parse_record_for_profile(
         };
     }
     if decoded[5] == ctg1::ENROLL {
-        return if from_usb && header == 12 && n == 16 && decoded[8] == 1 {
+        return if from_usb
+            && header == ctg1::ENROLL_HEADER as usize
+            && n == header + 4
+            && decoded[8] == 1
+        {
             Request::Enroll
         } else {
             Request::Ignore
         };
     }
-    if decoded[5] == DCC_SAMPLE_TYPE {
+    if decoded[5] == ctg1::DCC_SAMPLE {
         if !external_cbr_enabled
             || !from_usb
-            || header != DCC_SAMPLE_HEADER as usize
-            || n != DCC_SAMPLE_HEADER as usize + 4
+            || header != ctg1::DCC_SAMPLE_HEADER as usize
+            || n != header + 4
         {
             return Request::Ignore;
         }
         let busy_us = u32_at(decoded, 12);
-        if busy_us > 100_000 {
+        if busy_us > ctg1::DCC_WINDOW_US {
             return Request::Ignore;
         }
         return Request::CbrSample {
@@ -190,18 +192,22 @@ fn parse_record_for_profile(
         };
     }
     if decoded[5] == ctg1::CREDENTIAL {
-        if from_usb || header != 16 || n < 20 || decoded[13..16] != [1, 0, 0] {
+        if from_usb
+            || header != ctg1::CREDENTIAL_HEADER as usize
+            || n < header + 4
+            || decoded[13..16] != [1, 0, 0]
+        {
             return Request::Ignore;
         }
         let op = decoded[12];
         let sizes = ctg1::CREDENTIAL_LENGTHS;
-        if sizes.get(usize::from(op)) != Some(&(n - 20)) {
+        if sizes.get(usize::from(op)) != Some(&(n - header - 4)) {
             return Request::Ignore;
         }
         return Request::Credentials {
             id: u32_at(decoded, 8),
             op,
-            payload: &decoded[16..n - 4],
+            payload: &decoded[header..n - 4],
         };
     }
     if decoded[5] == ctg1::DISCOVER && header == ctg1::DISCOVER_HEADER as usize && n == header + 4 {
@@ -215,13 +221,16 @@ fn parse_record_for_profile(
         };
     }
     if decoded[5] == ctg1::UPDATE {
-        if header != 20 || n < 24 || decoded[13..16] != [0; 3] {
+        if header != ctg1::UPDATE_HEADER as usize || n < header + 4 || decoded[13..16] != [0; 3] {
             return Request::Ignore;
         }
-        let data = &decoded[20..n - 4];
+        let data = &decoded[header..n - 4];
         let operation = decoded[12];
-        if (operation == 2 && !data.is_empty() && data.len() <= MAX_UPDATE_DATA)
-            || (matches!(operation, 1 | 3 | 4) && data.is_empty())
+        if (operation == ctg1::UPDATE_OP_WRITE && !data.is_empty() && data.len() <= MAX_UPDATE_DATA)
+            || (matches!(
+                operation,
+                ctg1::UPDATE_OP_BEGIN | ctg1::UPDATE_OP_FINISH | ctg1::UPDATE_OP_CANCEL
+            ) && data.is_empty())
         {
             return Request::Update {
                 id: u32_at(decoded, 8),
@@ -849,7 +858,7 @@ mod tests {
     use super::*;
 
     fn cbr_record(sequence: u32, busy_us: u32) -> Vec<u8> {
-        let mut bytes = Vec::from(header(DCC_SAMPLE_TYPE, DCC_SAMPLE_HEADER));
+        let mut bytes = Vec::from(header(ctg1::DCC_SAMPLE, ctg1::DCC_SAMPLE_HEADER));
         bytes.extend_from_slice(&sequence.to_le_bytes());
         bytes.extend_from_slice(&busy_us.to_le_bytes());
         bytes.extend_from_slice(&crc32(&bytes).to_le_bytes());

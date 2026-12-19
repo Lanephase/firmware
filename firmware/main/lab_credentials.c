@@ -4,6 +4,7 @@
  * The encrypted NVS record is unlocked only for one command at a time.
  */
 #include "psa/crypto.h"
+#include "ctg1.h"
 #include "nvs_budget.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -13,12 +14,32 @@
 #include "lp_ble.h"
 #include "esp_efuse.h"
 #include "esp_secure_boot.h"
+#include "lp_nvs.h"
 #include "nvs.h"
 #include "sdkconfig.h"
 #endif
 
-enum { INFO, CREATE, PUBLIC_KEYS, INSTALL, PROVE, CERTIFICATES, REMOVE, ROTATE };
-enum { OK_LAB, SESSION, MISSING, EXISTS, INVALID, STORAGE, CRYPTO, EXPIRED, UNSUPPORTED };
+enum {
+    INFO = CTG1_CREDENTIAL_OP_STATUS,
+    CREATE = CTG1_CREDENTIAL_OP_CREATE,
+    PUBLIC_KEYS = CTG1_CREDENTIAL_OP_READ,
+    INSTALL = CTG1_CREDENTIAL_OP_INSTALL,
+    PROVE = CTG1_CREDENTIAL_OP_PROVE,
+    CERTIFICATES = CTG1_CREDENTIAL_OP_CERTIFICATES,
+    REMOVE = CTG1_CREDENTIAL_OP_REMOVE,
+    ROTATE = CTG1_CREDENTIAL_OP_ROTATE,
+};
+enum {
+    OK_LAB = CTG1_CREDENTIAL_STATUS_OK,
+    SESSION = CTG1_CREDENTIAL_STATUS_SESSION,
+    MISSING = CTG1_CREDENTIAL_STATUS_MISSING,
+    EXISTS = CTG1_CREDENTIAL_STATUS_EXISTS,
+    INVALID = CTG1_CREDENTIAL_STATUS_INVALID,
+    STORAGE = CTG1_CREDENTIAL_STATUS_STORAGE,
+    CRYPTO = CTG1_CREDENTIAL_STATUS_CRYPTO,
+    EXPIRED = CTG1_CREDENTIAL_STATUS_EXPIRED,
+    UNSUPPORTED = CTG1_CREDENTIAL_STATUS_UNSUPPORTED,
+};
 enum { PRESENT = 1, AUTH = 2, BOOT = 4, FLASH = 8, ISSUED = 16 };
 enum { REPLY = 196, DATE_BYTES = 24, RECORD = 152 };
 static const uint8_t domain[] = "Lanephase-Lab-v1";
@@ -46,13 +67,13 @@ static uint64_t seconds_le(const uint8_t *p) {
 #ifndef LAB_HOST_TEST
 static int storage_read(envelope_t *record) {
     nvs_handle_t h;
-    esp_err_t error = nvs_open("lp_test", NVS_READONLY, &h);
+    esp_err_t error = nvs_open(LP_NVS_LAB_NAMESPACE, NVS_READONLY, &h);
     if (error == ESP_ERR_NVS_NOT_FOUND)
         return MISSING;
     if (error != ESP_OK)
         return STORAGE;
     size_t size = sizeof(*record);
-    error = nvs_get_blob(h, "vault1", record, &size);
+    error = nvs_get_blob(h, LP_NVS_LAB_VAULT, record, &size);
     nvs_close(h);
     if (error == ESP_ERR_NVS_NOT_FOUND)
         return MISSING;
@@ -66,10 +87,10 @@ static int storage_save(const envelope_t *record) {
             !lab_write_fits(stats.available_entries, sizeof(*record)))
             return STORAGE;
     }
-    if (nvs_open("lp_test", NVS_READWRITE, &h) != ESP_OK)
+    if (nvs_open(LP_NVS_LAB_NAMESPACE, NVS_READWRITE, &h) != ESP_OK)
         return STORAGE;
     esp_err_t error =
-        record ? nvs_set_blob(h, "vault1", record, sizeof(*record)) : nvs_erase_key(h, "vault1");
+        record ? nvs_set_blob(h, LP_NVS_LAB_VAULT, record, sizeof(*record)) : nvs_erase_key(h, LP_NVS_LAB_VAULT);
     if (error == ESP_OK)
         error = nvs_commit(h);
     nvs_close(h);
@@ -268,7 +289,8 @@ static int command(context_t *c, uint32_t epoch, uint8_t op, const uint8_t *data
 }
 
 uint8_t lp_lab_credentials(uint32_t epoch, uint8_t op, const uint8_t *data, size_t length, uint8_t *out) {
-    static const size_t lengths[] = {0, 97, 32, 192, 72, 32, 32, 32};
+    static const size_t lengths[] = CTG1_CREDENTIAL_LENGTHS;
+    _Static_assert(sizeof(lengths) / sizeof(lengths[0]) == ROTATE + 1, "one length per operation");
     memset(out, 0, REPLY);
     if (op >= sizeof(lengths) / sizeof(lengths[0]) || length != lengths[op] || (length && !data))
         return INVALID;

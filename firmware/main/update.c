@@ -158,7 +158,7 @@ int32_t lp_update_command(bool usb, uint32_t epoch, uint8_t operation,
     if (!usb && !lp_ble_session_ready(epoch)) return ESP_ERR_INVALID_STATE;
     if (update.staged) return ESP_ERR_INVALID_STATE;
 
-    if (operation == 1) {
+    if (operation == CTG1_UPDATE_OP_BEGIN) {
         if (update.active) return ESP_ERR_INVALID_STATE;
         const esp_partition_t *target = esp_ota_get_next_update_partition(NULL);
         if (value < 8192 || value % 4096 != 0 || target == NULL || value > target->size ||
@@ -181,11 +181,11 @@ int32_t lp_update_command(bool usb, uint32_t epoch, uint8_t operation,
         return ESP_OK;
     }
     if (!update.active || update.usb != usb || update.epoch != epoch) return ESP_ERR_INVALID_STATE;
-    if (operation == 4) {
+    if (operation == CTG1_UPDATE_OP_CANCEL) {
         cancel_update();
         return ESP_OK;
     }
-    if (operation == 2) {
+    if (operation == CTG1_UPDATE_OP_WRITE) {
         if (value != update.received || length == 0 || length > CTG1_MAX_CHUNK ||
             length > update.expected - update.received) return ESP_ERR_INVALID_SIZE;
         esp_err_t err = esp_ota_write(update.handle, data, length);
@@ -198,7 +198,7 @@ int32_t lp_update_command(bool usb, uint32_t epoch, uint8_t operation,
         update.deadline = esp_timer_get_time() + 30000000LL;
         return ESP_OK;
     }
-    if (operation != 3 || update.received != update.expected) return ESP_ERR_INVALID_SIZE;
+    if (operation != CTG1_UPDATE_OP_FINISH || update.received != update.expected) return ESP_ERR_INVALID_SIZE;
 
     /* Both RSA profiles require ESP-IDF signature verification in esp_ota_end.
      * Only a successful verification can change the next boot slot. */

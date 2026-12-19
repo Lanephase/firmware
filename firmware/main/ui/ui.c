@@ -16,6 +16,7 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "../lp_nvs.h"
 #include "nvs.h"
 #include "src/libs/qrcode/qrcodegen.h"
 
@@ -24,8 +25,8 @@ enum {
     MUTED = 0xa9bdb1, LIME = 0xc9f467, MINT = 0x78e4af, AMBER = 0xffcf73, RED = 0xff8e86,
     WIDTH = 240, HEIGHT = 280, QR_VERSION = 6, QR_MARGIN = 4,
 };
-static const char *UI_NAMESPACE = "lp-ui";
-static const char *OTA_CANDIDATE = "ota-slot";
+static const char *UI_NAMESPACE = LP_NVS_UI_NAMESPACE;
+static const char *OTA_CANDIDATE = LP_NVS_UI_OTA_CANDIDATE;
 static const char PAIR_PREFIX[] = "lanephase://pair/";
 extern const uint8_t logo_pixels[] asm("_binary_lanephase_mark_rgb565_start");
 
