@@ -72,6 +72,32 @@ static lp_settings_t decode(const uint8_t *bytes, uint32_t revision)
         .sleep = bytes[2], .language = bytes[3], .automatic = bytes[4] != 0, .status_light = true };
 }
 
+// The stored record: five preference bytes and the revision, then the status
+// light byte on boards that have one. Builds without the light keep the
+// original nine-byte record under its original key.
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
+#define RECORD_KEY LP_NVS_SETTINGS_V2
+#define RECORD_SIZE 10
+#else
+#define RECORD_KEY LP_NVS_SETTINGS_V1
+#define RECORD_SIZE 9
+#endif
+
+// False on an NVS error. A missing, malformed or invalid record leaves *out alone.
+static bool load(nvs_handle_t h, const char *key, size_t size, lp_settings_t *out)
+{
+    uint8_t bytes[10];
+    size_t length = size;
+    esp_err_t err = nvs_get_blob(h, key, bytes, &length);
+    if (err == ESP_ERR_NVS_NOT_FOUND) return true;
+    if (err != ESP_OK) return false;
+    if (length != size || bytes[4] > 1 || (size > 9 && bytes[9] > 1)) return true;
+    lp_settings_t v = decode(bytes, get32(bytes + 5));
+    if (size > 9) v.status_light = bytes[9] != 0;
+    if (valid(v) && v.revision) *out = v;
+    return true;
+}
+
 static void restart(void *arg)
 {
     (void)arg;
@@ -103,39 +129,22 @@ bool lp_settings_init(void)
     esp_err_t err = nvs_get_u8(h, LP_NVS_SETTINGS_RESET, &reset);
     bool ok = err == ESP_ERR_NVS_NOT_FOUND || (err == ESP_OK && (reset == 2 || reset == 3));
     if (ok && reset == 3) {
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
         err = nvs_erase_key(h, LP_NVS_SETTINGS_V2);
         ok = err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND;
-#endif
         err = nvs_erase_key(h, LP_NVS_SETTINGS_V1);
         ok = ok && (err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND) && nvs_commit(h) == ESP_OK &&
              erase_namespace(LP_NVS_LAB_NAMESPACE) && erase_namespace(LP_NVS_UI_NAMESPACE);
     }
-    uint8_t bytes[9];
-    size_t size = sizeof(bytes);
-    if (ok) {
-        err = nvs_get_blob(h, LP_NVS_SETTINGS_V1, bytes, &size);
-        if (err == ESP_OK && size == sizeof(bytes) && bytes[4] <= 1) {
-            lp_settings_t v = decode(bytes, get32(bytes + 5));
-            if (valid(v) && v.revision) state = v;
-        } else if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_OK) ok = false;
-    }
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
-    // The full record shares the revision of the legacy characteristic.
-    uint8_t extended[10];
-    size_t extended_size = sizeof(extended);
-    if (ok) {
-        err = nvs_get_blob(h, LP_NVS_SETTINGS_V2, extended, &extended_size);
-        if (err == ESP_OK && extended_size == sizeof(extended)
-            && extended[4] <= 1 && extended[9] <= 1) {
-            lp_settings_t v = decode(extended, get32(extended + 5));
-            v.status_light = extended[9] != 0;
-            if (valid(v) && v.revision) {
-                if (state.revision == 1 || v.revision - state.revision < UINT32_C(0x80000000))
-                    state = v;
-                else state.status_light = v.status_light;
-            }
-        } else if (err != ESP_ERR_NVS_NOT_FOUND && err != ESP_OK) ok = false;
+    ok = ok && load(h, LP_NVS_SETTINGS_V1, 9, &state);
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
+    // The full record shares the revision of the legacy characteristic. The
+    // newer of the two wins. An older full record still supplies the light.
+    lp_settings_t full = { .revision = 0 };
+    ok = ok && load(h, LP_NVS_SETTINGS_V2, 10, &full);
+    if (full.revision) {
+        if (state.revision == 1 || full.revision - state.revision < UINT32_C(0x80000000))
+            state = full;
+        else state.status_light = full.status_light;
     }
 #endif
     nvs_close(h);
@@ -174,16 +183,10 @@ static bool set_preferences(lp_settings_t v, bool update_light)
               ((flags & LP_BRIGHTNESS) || v.brightness == state.brightness) &&
               ((flags & LP_IDLE_TIMERS) || (v.dim == state.dim && v.sleep == state.sleep));
     if (!update_light) v.status_light = state.status_light;
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
-    uint8_t bytes[10];
-    const char *key = LP_NVS_SETTINGS_V2;
-    bytes[9] = v.status_light;
-#else
-    uint8_t bytes[9];
-    const char *key = LP_NVS_SETTINGS_V1;
-#endif
+    uint8_t bytes[RECORD_SIZE];
     uint8_t previous[5];
     encode(bytes, v);
+    if (RECORD_SIZE > 9) bytes[RECORD_SIZE - 1] = v.status_light;
     encode(previous, state);
     if (ok && (memcmp(bytes, previous, 5) != 0 || v.status_light != state.status_light)) {
         v.revision = v.revision == UINT32_MAX ? 1 : v.revision + 1;
@@ -191,7 +194,7 @@ static bool set_preferences(lp_settings_t v, bool update_light)
         nvs_handle_t h;
         ok = nvs_open(ns, NVS_READWRITE, &h) == ESP_OK;
         if (ok) {
-            ok = nvs_set_blob(h, key, bytes, sizeof(bytes)) == ESP_OK && nvs_commit(h) == ESP_OK;
+            ok = nvs_set_blob(h, RECORD_KEY, bytes, sizeof(bytes)) == ESP_OK && nvs_commit(h) == ESP_OK;
             nvs_close(h);
         }
         if (ok) state = v;

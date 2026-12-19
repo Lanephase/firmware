@@ -54,11 +54,27 @@ bool lp_ui_needs_language(void)
     return lp_ui_has_input() && atomic_load(&configured_language) == LP_LANG_UNSET;
 }
 
+// Mark the stored settings as seen. refresh() then reacts only to changes
+// from another writer (the BLE settings characteristic), not to our own.
+static lp_settings_t observe_settings(void)
+{
+    const lp_settings_t latest = lp_settings_get();
+    observed_settings_revision = latest.revision;
+    observed_settings_language = latest.language;
+    return latest;
+}
+
+// Store a change made on the device itself.
+static bool store_settings(lp_settings_t settings)
+{
+    if (!lp_settings_set(settings)) return false;
+    observe_settings();
+    return true;
+}
+
 static void load_language(void)
 {
-    lp_settings_t settings = lp_settings_get();
-    observed_settings_revision = settings.revision;
-    observed_settings_language = settings.language;
+    const lp_settings_t settings = observe_settings();
     atomic_store(&configured_language,
                  lp_language_index(settings.language) >= 0 ? settings.language : LP_LANG_UNSET);
 }
@@ -471,10 +487,7 @@ static void commit_language(lv_obj_t *roller)
     if (!id) return;
     lp_settings_t settings = lp_settings_get();
     settings.language = id;
-    if (!lp_settings_set(settings)) return;
-    settings = lp_settings_get();
-    observed_settings_revision = settings.revision;
-    observed_settings_language = settings.language;
+    if (!store_settings(settings)) return;
     atomic_store(&configured_language, id);
 #if CONFIG_LP_AUTO_PAIR_UNOWNED
     if (snapshot().pairing.link == LP_LINK_READY) lp_ble_local_enrollment(true);
@@ -495,11 +508,8 @@ static void preview_language(lv_event_t *event)
 
 static bool save_settings(lp_settings_t settings)
 {
-    if (!lp_settings_set(settings)) return false;
+    if (!store_settings(settings)) return false;
     ui.menu_notice[0] = '\0';
-    const lp_settings_t latest = lp_settings_get();
-    observed_settings_revision = latest.revision;
-    observed_settings_language = latest.language;
     ui.drawn = false;
     return true;
 }
@@ -717,10 +727,7 @@ static void menu_language_toggle(lv_event_t *event)
     if (ota_locks_menu(&state)) return;
     lp_settings_t settings = lp_settings_get();
     settings.automatic = !settings.automatic;
-    if (lp_settings_set(settings)) {
-        const lp_settings_t latest = lp_settings_get();
-        observed_settings_revision = latest.revision;
-        observed_settings_language = latest.language;
+    if (store_settings(settings)) {
         if (!ui.menu_line[0]) return;
         char text[64];
         snprintf(text, sizeof(text), "%s: %s", copy->menu_sync,

@@ -86,7 +86,7 @@ static const ble_uuid128_t tx_uuid = BLE_UUID128_INIT(
 static const ble_uuid128_t settings_uuid = BLE_UUID128_INIT(
     0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
     0xf3, 0x4e, 0x7f, 0xf9, 0x02, 0x00, 0x50, 0x4c);
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
 static const ble_uuid128_t settings_extension_uuid = BLE_UUID128_INIT(
     0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
     0xf3, 0x4e, 0x7f, 0xf9, 0x03, 0x00, 0x50, 0x4c);
@@ -472,7 +472,7 @@ static const struct ble_gatt_svc_def services[] = {
                 .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC |
                          BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
             },
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
             {
                 .uuid = &settings_extension_uuid.u,
                 .access_cb = settings_access,

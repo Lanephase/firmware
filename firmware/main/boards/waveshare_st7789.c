@@ -13,7 +13,7 @@
 #include "esp_lvgl_port.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
 #include "waveshare_status_light.h"
 #endif
 
@@ -180,7 +180,7 @@ esp_err_t lp_ui_board_init(lp_ui_display_t *out)
         gpio_config(&backlight);
         gpio_set_level(LCD_BL, 1);
     }
-#if CONFIG_LP_WAVESHARE_147_STATUS_LIGHT
+#if CONFIG_LP_FEATURE_STATUS_LIGHT
     const esp_err_t light = lp_waveshare_light_init();
     if (light == ESP_OK) {
         out->set_status_light = lp_waveshare_light_set;

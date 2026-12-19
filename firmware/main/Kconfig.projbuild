@@ -9,14 +9,22 @@ menu "Lanephase Configuration"
         bool "Waveshare ESP32-C5-LCD-1.47 display"
         default n
         select LP_UI
+        select LP_HAS_STATUS_LIGHT
 
-    config LP_WAVESHARE_147_STATUS_LIGHT
-        bool "Waveshare LCD 1.47 RGB status light"
-        depends on LP_BOARD_WAVESHARE_LCD_147
+    config LP_HAS_STATUS_LIGHT
+        bool
+        help
+            The board has an addressable RGB status light. Selected by the
+            board, never set directly.
+
+    config LP_FEATURE_STATUS_LIGHT
+        bool "RGB status light"
+        depends on LP_HAS_STATUS_LIGHT
         default y
         help
-            Use the onboard WS2812 on GPIO8 for receiver status. Disable
-            to leave the light off. This is separate from the LCD backlight.
+            Drive the board's RGB status light for receiver status and offer
+            it as a receiver setting. Disable to leave the light off. This is
+            separate from the LCD backlight.
 
     config LP_UI
         bool
