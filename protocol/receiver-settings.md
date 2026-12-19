@@ -21,8 +21,9 @@ restrict access at runtime.
 ## Adding a compatible board
 
 1. Assign a unique stable ID and an unused settings code in `firmware/images.json`.
-   Keep the code, flash size, protocol version and existing controls compatible
-   across revisions. Add the sdkconfig fragment `firmware/boards/<id>.defaults`,
+   Keep the code, flash size (`flashMiB`, the only flash size setting),
+   protocol version and existing controls compatible across revisions. Add the
+   sdkconfig fragment `firmware/boards/<id>.defaults` (no flash size lines),
    a hardware driver when necessary and the 480 × 570 PNG under
    `firmware/artwork/<id>.png`. Add the ID to the `boards` list of the
    `lanephase` firmware in `images.json` and a row to `docs/BOARDS.md`.

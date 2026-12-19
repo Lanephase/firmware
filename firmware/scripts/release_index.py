@@ -9,6 +9,7 @@ import subprocess
 import struct
 
 import profile_signing
+import variants
 import board_contract
 import ui_catalog
 
@@ -43,23 +44,23 @@ def slot_size(board):
 
 def validate(image, data, version):
     slot = slot_size(image["board"])
-    prefix = image["mode"].partition("-")[0]
-    if prefix in ("lab", "open") or image["mode"] == "ota":
-        board_contract.require_profile(image["board"], {"open": "community", "lab": "lab"}.get(prefix, "production"))
-    label = (prefix + ":" if prefix in ("open", "lab") else "") + image["board"]
+    entry = variants.for_mode(image["mode"])
+    if entry.get("product"):
+        board_contract.require_profile(image["board"], entry["product"])
+    label = variants.digest_label(entry.get("product"), image["board"])
     version += "@" + hashlib.sha256(label.encode()).hexdigest()[:12]
     if (image["chip"] != "esp32c5" or len(data) != image["size"]
             or hashlib.sha256(data).hexdigest() != image["sha256"]):
         raise ValueError("Invalid image digest or target")
-    if image["mode"] in ("ota", "open-ota", "lab-ota"):
+    if image["mode"] == entry.get("otaMode"):
         if not 8192 <= len(data) <= slot or len(data) % 4096 or data[-4096:-4094] != b"\xe7\x02":
             raise ValueError("Expected signed OTA image")
         # ESP-IDF trusts the first RSA block on an owner-flashable board.
         # espsecure accepts a match in any block, so exclude multi-key inputs here.
-        if image["mode"] in ("open-ota", "lab-ota") and data[-4096+1216:] != b"\xff" * (4096-1216):
+        if entry["profile"] == 1 and data[-4096+1216:] != b"\xff" * (4096-1216):
             raise ValueError("Signed-open OTA requires exactly one RSA signature in block zero")
         app = data
-    elif image["mode"] in ("recovery", "open-recovery", "lab-recovery"):
+    elif image["mode"] == entry.get("recoveryMode"):
         if [s["offset"] for s in image["segments"]] != list(LIMITS):
             raise ValueError("Unexpected flash offsets")
         for segment in image["segments"]:
@@ -80,7 +81,7 @@ def validate(image, data, version):
             if struct.unpack_from("<HBBII", data, 0x8000 + i * 32) != (0x50aa, *row):
                 raise ValueError("Unexpected partition layout")
         app = data[0x20000:]
-        if image["mode"] in ("open-recovery", "lab-recovery"):
+        if entry.get("product"):
             if image["segments"][-1]["size"] != len(app) or app[-4096:-4094] != b"\xe7\x02":
                 raise ValueError("Missing complete signed recovery app")
     else:

@@ -8,8 +8,11 @@ import subprocess
 import sys
 import tempfile
 
+import variants
+
 ROOT = Path(__file__).resolve().parents[1]
-PROFILES = {"community": "open-ota", "lab": "lab-ota", "production": "ota"}
+# Signing product -> OTA image mode, from variants/variants.json.
+PROFILES = {product: entry["otaMode"] for product, entry in variants.products().items()}
 PSS = ["-sigopt", "rsa_padding_mode:pss", "-sigopt", "rsa_pss_saltlen:32",
        "-sigopt", "rsa_mgf1_md:sha256"]
 # fnox runs outside the checkout. Only this process receives the requested key.
@@ -73,7 +76,7 @@ def validate_input(profile, board, version, data, settings):
     require_profile(board, profile)
     if profile not in PROFILES or not TAG.fullmatch("v" + version):
         raise ValueError("Unknown signing profile or unstable version")
-    label = {"community": "open:", "lab": "lab:", "production": ""}[profile] + board
+    label = variants.digest_label(profile, board)
     descriptor = version + "@" + hashlib.sha256(label.encode()).hexdigest()[:12]
     if (len(data) < 80 or len(data) > slot_size(board) - 4096
             or data[0] != 233 or data[12:14] != b"\x17\0"

@@ -101,6 +101,9 @@ class BuildScripts(unittest.TestCase):
         del self.env['LP_BUILD_DIR']
         self.env['LP_BUILD_ROOT'] = str(self.root / 'build-nix')
         (self.root / 'variants' / 'fixture.defaults').touch()
+        table = json.loads((self.root / 'variants' / 'variants.json').read_text())
+        table['fixture'] = {'profile': 0, 'fragment': 'fixture.defaults'}
+        (self.root / 'variants' / 'variants.json').write_text(json.dumps(table))
         profiles = [
             ('xiao-esp32c5', '', 'xiao-esp32c5'),
             ('waveshare-c5-touch-lcd-169', '', 'waveshare-c5-touch-lcd-169'),

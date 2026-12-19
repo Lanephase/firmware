@@ -82,29 +82,12 @@ jobs:
           cargo clippy --locked --all-targets --features firmware -- -D warnings
           cargo test --locked --features firmware
       - name: Test Lab and receive-only admission on the host
-        run: |
-          set -euo pipefail
-          rx_config=$(mktemp "$RUNNER_TEMP/rx-only.XXXXXXXX")
-          trap 'rm -f "$rx_config"' EXIT
-          printf '%s\n' CONFIG_LP_RX_ONLY=y > "$rx_config"
-          LP_TEST_TRACE_DIR="$RUNNER_TEMP/traces/lab" \
-            LP_LAB_BOARD=waveshare-c5-touch-lcd-169 cargo test --locked --features firmware
-          LP_TEST_TRACE_DIR="$RUNNER_TEMP/traces/rx-only" \
-            LP_SDKCONFIG="$rx_config" cargo test --locked --features firmware
+        run: bash scripts/host_modes.sh "$RUNNER_TEMP/traces" lab rx-only
       - name: Require identical traces from a repeated run
         timeout-minutes: 3
         run: |
-          set -euo pipefail
-          rx_config=$(mktemp "$RUNNER_TEMP/rx-only.XXXXXXXX")
-          trap 'rm -f "$rx_config"' EXIT
-          printf '%s\n' CONFIG_LP_RX_ONLY=y > "$rx_config"
-          again="$RUNNER_TEMP/traces-repeat"
-          LP_TEST_TRACE_DIR="$again/default" cargo test --locked --features firmware --lib shared_tx_load
-          LP_TEST_TRACE_DIR="$again/lab" LP_LAB_BOARD=waveshare-c5-touch-lcd-169 \
-            cargo test --locked --features firmware --lib shared_tx_load
-          LP_TEST_TRACE_DIR="$again/rx-only" LP_SDKCONFIG="$rx_config" \
-            cargo test --locked --features firmware --lib shared_tx_load
-          diff -r "$RUNNER_TEMP/traces" "$again"
+          bash scripts/host_modes.sh "$RUNNER_TEMP/traces-repeat" default lab rx-only -- --lib shared_tx_load
+          diff -r "$RUNNER_TEMP/traces" "$RUNNER_TEMP/traces-repeat"
       - name: Export deterministic host traces
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

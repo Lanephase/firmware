@@ -153,8 +153,8 @@ offline signer. Never flash or distribute unsigned build inputs.
 
 ```sh
 BOARD=waveshare-c5-touch-lcd-169
-python3 scripts/build_images.py --open-ota --version "$VERSION" --board "$BOARD" --out "$INPUTS/community"
-python3 scripts/build_images.py --lab --version "$VERSION" --board "$BOARD" --out "$INPUTS/lab"
+python3 scripts/build_images.py --variant open-ota --version "$VERSION" --board "$BOARD" --out "$INPUTS/community"
+python3 scripts/build_images.py --variant lab --version "$VERSION" --board "$BOARD" --out "$INPUTS/lab"
 COMMUNITY_BUILD="build-release-lanephase-$BOARD-open-ota"
 LAB_BUILD="build-release-lanephase-$BOARD-lab"
 ```
