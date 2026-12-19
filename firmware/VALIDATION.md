@@ -112,7 +112,8 @@ separate build segments when retaining existing owner bonds is important.
 
 ## Hardware acceptance still required
 
-No XIAO ESP32-C5 was attached. These checks are not claimed as passed:
+No XIAO ESP32-C5 was attached for this run. These checks are not claimed as
+passed here (see the [board table](README.md#boards-and-variants) for later status):
 
 1. Boot, Wi-Fi/BLE initialization and continuous idle/capture operation. Inspect
    minimum free heap and task stack high-water marks after both radio stacks
