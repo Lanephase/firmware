@@ -33,9 +33,9 @@ unit needs an authorized migration and re-enrollment before using that layout.
   still requires USB authorization; the touch interface cannot replace the
   owner.
 
-For development recovery use the segmented release manifest. It preserves
-the existing NVS and is intended for unprovisioned boards. Production units
-need the separately authorized service or signed OTA path.
+For development recovery flash the merged image from `build_images.py` or the
+build directory with `idf.py flash`. Unprovisioned boards only; production
+units need the separately authorized service or signed OTA path.
 
 For a provisioned receiver, `python3 scripts/update_usb.py PORT SIGNED_APP.bin` stages
 an application-only image over the running firmware's USB serial link. It

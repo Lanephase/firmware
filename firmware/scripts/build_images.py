@@ -2,11 +2,10 @@
 """Build every (firmware, board) image listed in images.json for a release.
 
 Usage: build_images.py --version 2.72.0 --out DIR
-Writes merged images plus firmware-manifest.json into DIR. Run inside the
+Writes one merged image per board into DIR. Run inside the
 firmware toolchain (idf.py, esptool and cargo on PATH), from any directory.
 """
 import argparse
-import hashlib
 import json
 import subprocess
 import sys
@@ -16,10 +15,8 @@ import variants
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_FIRMWARE = "lanephase"
-MANIFEST_NAME = "firmware-manifest.json"
 # Production images need Secure Boot provisioning and are built with scripts/build.sh.
 VARIANTS = ("development", "open-ota", "lab")
-SCHEMA = 1
 
 
 def image_file_name(firmware, board, version):
@@ -118,34 +115,6 @@ def merge(job, out, build_dir, variant="development"):
         raise SystemExit(f"{target} was not generated")
 
 
-def manifest(catalog, jobs, out, version):
-    images = []
-    for job in jobs:
-        data = (out / job["file"]).read_bytes()
-        board, firmware = job["board"]["id"], job["firmware"]["id"]
-        build_dir = ROOT / (f"build-release-{firmware}-{board}" + job.get("build_suffix", ""))
-        args = json.loads((build_dir / "flasher_args.json").read_text())
-        segments = []
-        for offset, path in args["flash_files"].items():
-            start = int(offset, 0)
-            size = (build_dir / path).stat().st_size
-            if size == 0 or start + size > len(data):
-                raise SystemExit(f"Invalid flash segment for {job['file']}: {path}")
-            segments.append({"offset": start, "size": size})
-        segments.sort(key=lambda segment: segment["offset"])
-        images.append({
-            "firmware": job["firmware"]["id"], "name": job["firmware"]["name"],
-            "description": job["firmware"]["description"], "board": job["board"]["id"],
-            "chip": "esp32c5", "file": job["file"], "size": len(data),
-            "sha256": hashlib.sha256(data).hexdigest(),
-            "segments": segments,
-        })
-    used = {image["board"] for image in images}
-    return {"schema": SCHEMA, "version": version,
-            "boards": [b for b in catalog["boards"] if b["id"] in used],
-            "images": images}
-
-
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--ci-all-boards", action="store_true",
@@ -179,9 +148,7 @@ def main():
     for job in jobs:
         print(f"Building {job['file']}", flush=True)
         build(job, out, args.variant)
-    (out / MANIFEST_NAME).write_text(
-        json.dumps(manifest(catalog, jobs, out, args.version), indent=2) + "\n")
-    print(f"Wrote {len(jobs)} images and {MANIFEST_NAME} to {out}")
+    print(f"Wrote {len(jobs)} images to {out}")
 
 
 if __name__ == "__main__":

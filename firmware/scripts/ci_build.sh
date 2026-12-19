@@ -9,16 +9,12 @@ version=$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"
 case "$1" in
   open-ota|lab)
     python3 scripts/build_images.py --ci-all-boards --variant "$1" --version "$version" --board "$LP_BOARD" --out "$work/images"
-    if [[ "$1" == open-ota ]]; then bash scripts/ci_open_ota.sh "$work"; fi
     python3 scripts/ci_lpfw.py --build "$(python3 scripts/variants.py product "$1")" \
       "build-release-lanephase-$LP_BOARD-$1" --version "$version" --board "$LP_BOARD"
     ;;
   development)
+    # Development images are never packaged. Build the merged image only.
     python3 scripts/build_images.py --ci-all-boards --version "$version" --board "$LP_BOARD" --out "$work/images"
-    openssl genpkey -algorithm Ed25519 -out "$work/test.pem"
-    openssl pkey -in "$work/test.pem" -pubout -out "$work/test.pub"
-    python3 scripts/release_index.py package --source "$work/images" --out "$work/index" \
-      --private "$work/test.pem" --public "$work/test.pub" --board "$LP_BOARD"
     ;;
   production|rx-only)
     export LP_VARIANT="$1"

@@ -6,6 +6,13 @@ import tempfile
 import lpfw
 
 
+def reject(image, public, problem):
+    result = subprocess.run(["espsecure", "verify-signature", "--version", "2", "--keyfile", public, image],
+                            capture_output=True)
+    if result.returncode == 0:
+        raise AssertionError(f"Signed image {problem}")
+
+
 def exercise(root, builds, board, version):
     def generate(name, algo):
         key = root / (name + ".pem")
@@ -23,6 +30,11 @@ def exercise(root, builds, board, version):
         subprocess.run(["python3", "scripts/sign_ota.py", "--private-key", key, "--public-key",
                         keys[profile], Path(path)/"lanephase-firmware.bin", image], check=True)
         jobs.append((board, profile, path, image))
+        reject(image, generate("other-" + profile, ["RSA", "-pkeyopt", "rsa_keygen_bits:3072"])[1],
+               "accepted with an unrelated key")
+        tampered = root / (profile + ".tampered.bin")
+        tampered.write_bytes(bytes([image.read_bytes()[0] ^ 1]) + image.read_bytes()[1:])
+        reject(tampered, keys[profile], "accepted after modification")
     out = root/"packages"
     tag = "v"+version
     lpfw.create(tag, jobs, out, private, keys)
@@ -37,9 +49,8 @@ def exercise(root, builds, board, version):
     else:
         raise AssertionError("extended ZIP accepted")
     sample.write_bytes(data)
-    for profile in keys:
-        (root/(profile+".pem")).unlink()
-    private.unlink()
+    for pem in root.glob("*.pem"):
+        pem.unlink()
     print("LPFW verification passed", list(keys))
 
 

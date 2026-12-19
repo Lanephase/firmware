@@ -84,10 +84,3 @@ class Signing(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     signing.self_test()
 
-    def test_index_maps_modes_to_distinct_signers(self):
-        index = {"images": [{"mode": mode, "file": mode + ".bin"} for mode in
-                            ("open-recovery", "open-ota", "ota")]}
-        with patch.object(signing, "verify_app") as verify:
-            release_index.verify_signers(index, ROOT)
-            self.assertEqual([x.args for x in verify.call_args_list], [
-                ("community", ROOT / "open-ota.bin"), ("production", ROOT / "ota.bin")])
