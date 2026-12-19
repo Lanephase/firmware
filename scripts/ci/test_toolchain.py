@@ -29,7 +29,7 @@ class Toolchain(unittest.TestCase):
         self.assertEqual(found("flake.nix", r"download/v(\d+\.\d+\.\d+)/"), {idf})
         self.assertEqual(found("nix/activate.sh", r"ESP_IDF_VERSION=(\S+)"), {idf})
         major, minor, patch = idf.split(".")
-        self.assertEqual(found("main/platform.c", r"ESP_IDF_VERSION_VAL\((\d+), (\d+), (\d+)\)"),
+        self.assertEqual(found("main/radio.c", r"ESP_IDF_VERSION_VAL\((\d+), (\d+), (\d+)\)"),
                          {(major, minor, patch)})
 
 
