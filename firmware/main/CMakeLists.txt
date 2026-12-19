@@ -31,7 +31,7 @@ if(CONFIG_SECURE_BOOT AND NOT LP_PRODUCTION_BOARD)
 endif()
 
 idf_component_register(
-    SRCS "platform.c" "usb_link.c" "radio.c" "lp_outq.c" "lp_ble.c" "update.c" "settings.c"
+    SRCS "platform.c" "usb_link.c" "radio.c" "lp_outq.c" "lp_ble.c" "lp_ble_owner.c" "lp_ble_tx.c" "update.c" "settings.c"
     PRIV_REQUIRES efuse mbedtls app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_driver_rmt esp_hw_support
     INCLUDE_DIRS "."
 )

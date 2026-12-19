@@ -1,6 +1,4 @@
-#include "lp_ble.h"
-#include "platform.h"
-#include "lp_outq.h"
+#include "lp_ble_internal.h"
 #include "sdkconfig.h"
 #include "ui/ui.h"
 #include "settings.h"
@@ -11,11 +9,9 @@
 #include <stdio.h>
 
 #include "esp_err.h"
-#include "esp_attr.h"
 #include "esp_random.h"
 #include "esp_mac.h"
 #include "freertos/FreeRTOS.h"
-#include "freertos/queue.h"
 #include "freertos/task.h"
 #include "esp_timer.h"
 #include "host/ble_att.h"
@@ -28,25 +24,12 @@
 #include "host/util/util.h"
 #include "nimble/nimble_port.h"
 #include "nimble/nimble_port_freertos.h"
-#include "lp_nvs.h"
-#include "nvs.h"
 #include "os/os_mbuf.h"
 #include "services/gap/ble_svc_gap.h"
 #include "services/gatt/ble_svc_gatt.h"
 
 #define LP_BLE_DEVICE_NAME "Lanephase"
-#define LP_BLE_INVALID_CONN_HANDLE 0xffffu
-#define LP_BLE_MAX_BONDS 2
 #define LP_BLE_ENROLLMENT_WINDOW_US (30LL * 1000LL * 1000LL)
-#define LP_BLE_FRAME_HEADER_LEN 32u
-#define LP_BLE_FRAME_TRAILER_LEN 4u
-#define LP_BLE_COBS_OVERHEAD(len) (((len) / 254u) + 1u)
-#define LP_BLE_MAX_DECODED_LEN \
-    (LP_BLE_FRAME_HEADER_LEN + CONFIG_LP_MAX_PACKET_BYTES + LP_BLE_FRAME_TRAILER_LEN)
-#define LP_BLE_MAX_WRITE_LEN \
-    (LP_BLE_MAX_DECODED_LEN + LP_BLE_COBS_OVERHEAD(LP_BLE_MAX_DECODED_LEN) + 1u)
-#define LP_BLE_TX_QUEUE_DEPTH CONFIG_LP_BLE_OUTPUT_SLOTS
-#define LP_BLE_NOTIFY_MAX 512u
 
 enum enrollment_mode {
     ENROLLMENT_CLOSED,
@@ -54,14 +37,6 @@ enum enrollment_mode {
     ENROLLMENT_ON_TOUCH,
     ENROLLMENT_OVER_USB,
 };
-
-typedef struct {
-    uint16_t conn_handle;
-    uint32_t epoch;
-    uint16_t len;
-    bool control;
-    uint8_t data[LP_BLE_MAX_WRITE_LEN + 1];
-} ble_tx_slot_t;
 
 /* ESP-IDF's NimBLE examples expose the persistent-store initializer this way. */
 void ble_store_config_init(void);
@@ -95,9 +70,6 @@ static uint8_t settings_extension;
 #endif
 
 static lp_ble_rx_callback_t rx_callback;
-static lp_outq_t tx_queue;
-static TaskHandle_t tx_task_handle;
-static EXT_RAM_BSS_ATTR ble_tx_slot_t tx_slots[LP_BLE_TX_QUEUE_DEPTH];
 static uint16_t tx_value_handle;
 static _Atomic uint16_t conn_handle = LP_BLE_INVALID_CONN_HANDLE;
 static _Atomic bool notify_enabled;
@@ -105,9 +77,6 @@ static _Atomic bool link_secured;
 static _Atomic bool owner_authenticated;
 static enum enrollment_mode enrollment_mode;
 static bool startup_enrollment_checked;
-static bool owner_store_ready;
-static bool owner_valid;
-static ble_addr_t owner;
 static _Atomic bool host_ready;
 static int64_t enrollment_deadline_us;
 static uint16_t enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
@@ -133,10 +102,6 @@ static void clear_comparison(void)
     comparison_approved = false;
 }
 static _Atomic uint32_t connection_epoch;
-static _Atomic uint32_t tx_bytes_total;
-static _Atomic uint32_t tx_notifications_total;
-static _Atomic uint32_t tx_notify_failures_total;
-static _Atomic uint32_t tx_capture_packets_total;
 static _Atomic uint32_t current_mtu = 23;
 static _Atomic uint32_t current_conn_interval;
 static _Atomic uint32_t current_conn_latency;
@@ -185,17 +150,6 @@ static void request_fast_connection(uint16_t handle)
     (void)ble_gap_update_params(handle, &params);
 }
 
-static bool peer_is_bonded(const ble_addr_t *peer_id_addr)
-{
-    ble_addr_t peers[LP_BLE_MAX_BONDS];
-    int num_peers = 0;
-    if (ble_store_util_bonded_peers(peers, &num_peers, LP_BLE_MAX_BONDS) != 0) return false;
-    for (int i = 0; i < num_peers; ++i) {
-        if (ble_addr_cmp(&peers[i], peer_id_addr) == 0) return true;
-    }
-    return false;
-}
-
 static bool enrollment_pending(void)
 {
     return enrollment_mode != ENROLLMENT_CLOSED ||
@@ -212,14 +166,14 @@ static void publish_pairing(void)
         .comparison_token = pending_comparison,
         .passkey = enrollment_passkey,
     };
-    if (!owner_store_ready) ui.link = LP_LINK_ERROR;
+    if (!lp_ble_owner_store_ready()) ui.link = LP_LINK_ERROR;
     else if (link_secured) ui.link = LP_LINK_CONNECTED;
     else if (enrollment_pending()) {
         ui.code_visible = display_passkey && !comparison_approved;
         ui.link = !ui.code_visible && conn_handle == LP_BLE_INVALID_CONN_HANDLE ?
                   LP_LINK_USB_OPEN : LP_LINK_PAIRING;
     } else if (conn_handle != LP_BLE_INVALID_CONN_HANDLE) ui.link = LP_LINK_SECURING;
-    else if (owner_valid) ui.link = LP_LINK_WAITING;
+    else if (lp_ble_owner_valid()) ui.link = LP_LINK_WAITING;
     else if (!local_enrollment) ui.link = LP_LINK_USB_REQUIRED;
     else if (pairing_expired) ui.link = LP_LINK_EXPIRED;
     else if (pairing_failed) ui.link = LP_LINK_FAILED;
@@ -293,19 +247,17 @@ void lp_ble_compare(uint32_t token, bool accept)
 static void on_touch_open(struct ble_npl_event *event)
 {
     (void)event;
-    if (!local_enrollment || !owner_store_ready || owner_valid || enrollment_pending() ||
-        conn_handle != LP_BLE_INVALID_CONN_HANDLE) return;
+    if (!local_enrollment || !lp_ble_owner_store_ready() || lp_ble_owner_valid() ||
+        enrollment_pending() || conn_handle != LP_BLE_INVALID_CONN_HANDLE) return;
     /* Never delete a prior bond or disconnect an existing owner through touch. */
-    ble_addr_t peers[LP_BLE_MAX_BONDS];
-    int count = 0;
-    if (ble_store_util_bonded_peers(peers, &count, LP_BLE_MAX_BONDS) != 0 || count) return;
+    if (lp_ble_bond_count() != 0) return;
     arm_enrollment(ENROLLMENT_ON_TOUCH);
 }
 
 static void on_touch_cancel(struct ble_npl_event *event)
 {
     (void)event;
-    if (local_enrollment && !owner_valid && enrollment_pending() && !usb_enrollment) {
+    if (local_enrollment && !lp_ble_owner_valid() && enrollment_pending() && !usb_enrollment) {
         cancel_enrollment(false);
     }
 }
@@ -343,66 +295,11 @@ static enum enrollment_mode take_enrollment(void)
     return mode;
 }
 
-static esp_err_t save_owner(const ble_addr_t *peer)
-{
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(LP_NVS_OWNER_NAMESPACE, NVS_READWRITE, &handle);
-    if (err != ESP_OK) return err;
-    err = nvs_set_blob(handle, LP_NVS_OWNER_PEER, peer, sizeof(*peer));
-    if (err == ESP_OK) err = nvs_commit(handle);
-    nvs_close(handle);
-    if (err == ESP_OK) {
-        owner = *peer;
-        owner_valid = peer->type != UINT8_MAX;
-    }
-    return err;
-}
-
-static void load_owner(void)
-{
-    nvs_handle_t handle;
-    esp_err_t err = nvs_open(LP_NVS_OWNER_NAMESPACE, NVS_READONLY, &handle);
-    if (err == ESP_OK) {
-        size_t length = sizeof(owner);
-        err = nvs_get_blob(handle, LP_NVS_OWNER_PEER, &owner, &length);
-        nvs_close(handle);
-        if (err == ESP_OK) {
-            owner_store_ready = length == sizeof(owner);
-            owner_valid = owner_store_ready && owner.type != UINT8_MAX && peer_is_bonded(&owner);
-            return;
-        }
-    }
-    if (err != ESP_ERR_NVS_NOT_FOUND) return;
-
-    /* A single legacy bond has an unambiguous owner. Multiple bonds require
-     * an explicit USB enrollment; never choose one by storage order. */
-    ble_addr_t peers[LP_BLE_MAX_BONDS];
-    int count = 0;
-    if (ble_store_util_bonded_peers(peers, &count, LP_BLE_MAX_BONDS) != 0) return;
-    const ble_addr_t unowned = { .type = UINT8_MAX };
-    owner_store_ready = save_owner(count == 1 ? &peers[0] : &unowned) == ESP_OK;
-}
-
-static int delete_other_bonds(const ble_addr_t *retained_peer)
-{
-    ble_addr_t peers[LP_BLE_MAX_BONDS];
-    int num_peers = 0;
-    int rc = ble_store_util_bonded_peers(peers, &num_peers, LP_BLE_MAX_BONDS);
-    if (rc != 0) return rc;
-    for (int i = 0; i < num_peers; ++i) {
-        if (retained_peer == NULL || ble_addr_cmp(&peers[i], retained_peer) != 0) {
-            rc = ble_store_util_delete_peer(&peers[i]);
-            if (rc != 0) return rc;
-        }
-    }
-    return 0;
-}
-
 static int settings_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
 {
     (void)attr;
     const bool extended = arg != NULL;
-    if (conn != conn_handle || !link_secured || !owner_valid || !notify_enabled)
+    if (conn != conn_handle || !link_secured || !lp_ble_owner_valid() || !notify_enabled)
         return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
     if (ctx->op == BLE_GATT_ACCESS_OP_READ_CHR) {
         uint8_t bytes[LP_SETTINGS_EXTENSION_READ_SIZE];
@@ -493,7 +390,7 @@ static void invalidate_session(void)
     notify_enabled = false;
     atomic_fetch_add(&connection_epoch, 1);
     lp_platform_ble_disconnected();
-    if (tx_task_handle != NULL) xTaskNotifyGive(tx_task_handle);
+    lp_ble_tx_wake();
 }
 
 static void on_reset(int reason)
@@ -547,8 +444,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
 
         const bool start_pairing = mode == ENROLLMENT_ON_STARTUP || mode == ENROLLMENT_ON_TOUCH;
         if (start_pairing ||
-            (owner_valid && ble_addr_cmp(&owner, &desc.peer_id_addr) == 0 &&
-             peer_is_bonded(&desc.peer_id_addr))) {
+            (lp_ble_owner_is(&desc.peer_id_addr) && lp_ble_peer_bonded(&desc.peer_id_addr))) {
             /* Request pairing for a fresh device, or restore security for the
              * stored owner. A central only needs to connect on first use. */
             if (start_pairing) enrollment_conn_handle = event->connect.conn_handle;
@@ -604,14 +500,15 @@ static int gap_event(struct ble_gap_event *event, void *arg)
             if ((local_enrollment && !comparison_approved) ||
                 (display_passkey && !desc.sec_state.authenticated) ||
                 esp_timer_get_time() > enrollment_deadline_us ||
-                !peer_is_bonded(&desc.peer_id_addr) || save_owner(&desc.peer_id_addr) != ESP_OK) {
+                !lp_ble_peer_bonded(&desc.peer_id_addr) ||
+                lp_ble_owner_save(&desc.peer_id_addr) != ESP_OK) {
                 (void)ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
                 return 0;
             }
-            (void)delete_other_bonds(&owner);
+            (void)lp_ble_owner_prune();
         }
         enrollment_conn_handle = LP_BLE_INVALID_CONN_HANDLE;
-        if (!owner_valid || ble_addr_cmp(&owner, &desc.peer_id_addr) != 0) {
+        if (!lp_ble_owner_is(&desc.peer_id_addr)) {
             link_secured = false;
             (void)ble_gap_terminate(event->enc_change.conn_handle, BLE_ERR_REM_USER_CONN_TERM);
             return 0;
@@ -666,7 +563,7 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         return 0;
 
     case BLE_GAP_EVENT_NOTIFY_TX:
-        if (tx_task_handle != NULL) xTaskNotifyGive(tx_task_handle);
+        lp_ble_tx_wake();
         return 0;
 
     case BLE_GAP_EVENT_ADV_COMPLETE:
@@ -706,161 +603,32 @@ static void on_sync(void)
     if (ble_hs_id_infer_auto(0, &own_addr_type) != 0) return;
     if (!startup_enrollment_checked) {
         startup_enrollment_checked = true;
-        if (lp_settings_forgetting()) {
-            const ble_addr_t unowned = { .type = UINT8_MAX };
-            owner_store_ready = delete_other_bonds(NULL) == 0 &&
-                                save_owner(&unowned) == ESP_OK && lp_settings_forgot();
-        } else {
-            load_owner();
-        }
+        lp_ble_owner_open();
 #if CONFIG_LP_AUTO_PAIR_UNOWNED
-        ble_addr_t peers[LP_BLE_MAX_BONDS];
-        int num_peers = 0;
         /* A host resync must not reopen the window. A store error must not be
          * treated as an empty store. */
-        if (owner_store_ready && !owner_valid && enrollment_mode == ENROLLMENT_CLOSED &&
-            ble_store_util_bonded_peers(peers, &num_peers, LP_BLE_MAX_BONDS) == 0 && num_peers == 0) {
+        if (lp_ble_owner_store_ready() && !lp_ble_owner_valid() &&
+            enrollment_mode == ENROLLMENT_CLOSED && lp_ble_bond_count() == 0) {
             // Touch devices start their full window after language selection.
             if (!lp_ui_needs_language()) arm_enrollment(ENROLLMENT_ON_STARTUP);
         }
 #endif
     }
-    atomic_store(&host_ready, advertise() && owner_store_ready);
+    atomic_store(&host_ready, advertise() && lp_ble_owner_store_ready());
     publish_pairing();
 }
 
 bool lp_ble_host_ready(void) { return atomic_load(&host_ready); }
+
+uint16_t lp_ble_conn_handle(void) { return atomic_load(&conn_handle); }
+
+uint16_t lp_ble_tx_value_handle(void) { return tx_value_handle; }
 
 static void host_task(void *param)
 {
     (void)param;
     nimble_port_run();
     nimble_port_freertos_deinit();
-}
-
-static bool take_next_tx_slot(uint8_t *slot_index) { return lp_outq_take(&tx_queue, slot_index); }
-
-static void release_tx_slot(uint8_t slot_index) { lp_outq_release(&tx_queue, slot_index); }
-
-static bool slot_matches_link(const ble_tx_slot_t *slot)
-{
-    return conn_handle == slot->conn_handle && notify_enabled && link_secured &&
-           slot->epoch == atomic_load(&connection_epoch);
-}
-
-static void tx_task(void *param)
-{
-    (void)param;
-    uint8_t slot_index = 0;
-    size_t slot_offset = 0;
-    bool have_slot = false;
-    uint8_t notify[LP_BLE_NOTIFY_MAX];
-
-    for (;;) {
-        if (!have_slot) {
-            if (!take_next_tx_slot(&slot_index)) {
-                (void)ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-                continue;
-            }
-            slot_offset = 0;
-            have_slot = true;
-        }
-
-        ble_tx_slot_t *slot = &tx_slots[slot_index];
-        if (!slot_matches_link(slot)) {
-            release_tx_slot(slot_index);
-            have_slot = false;
-            continue;
-        }
-
-        const uint16_t mtu = ble_att_mtu(slot->conn_handle);
-        size_t chunk_max = mtu > 3 ? (size_t)(mtu - 3) : 20u;
-        if (chunk_max > sizeof(notify)) chunk_max = sizeof(notify);
-
-        size_t notify_len = 0;
-        uint32_t completed_capture_records = 0;
-        uint16_t notify_handle = slot->conn_handle;
-        uint32_t notify_epoch = slot->epoch;
-
-        /* CTG1 is a byte stream, so one ATT notification may contain several
-         * complete frames (and may split a large frame). Filling the MTU this
-         * way substantially reduces GATT and host callback overhead for the
-         * common case of small CAM/SPATEM packets. */
-        while (notify_len < chunk_max && have_slot) {
-            slot = &tx_slots[slot_index];
-            // Keep a newly dequeued session's first record for the next batch.
-            if (slot->conn_handle != notify_handle || slot->epoch != notify_epoch) break;
-            if (!slot_matches_link(slot)) {
-                release_tx_slot(slot_index);
-                have_slot = false;
-                break;
-            }
-
-            const size_t remaining = slot->len - slot_offset;
-            const size_t available = chunk_max - notify_len;
-            const size_t copy_len = remaining < available ? remaining : available;
-            memcpy(notify + notify_len, slot->data + slot_offset, copy_len);
-            notify_len += copy_len;
-            slot_offset += copy_len;
-
-            if (slot_offset == slot->len) {
-                if (!slot->control) completed_capture_records++;
-                release_tx_slot(slot_index);
-                have_slot = false;
-                slot_offset = 0;
-                if (notify_len < chunk_max && take_next_tx_slot(&slot_index)) {
-                    have_slot = true;
-                }
-            }
-        }
-
-        if (notify_len == 0) continue;
-
-        bool sent = false;
-        const int64_t retry_started = esp_timer_get_time();
-        for (;;) {
-            if (conn_handle != notify_handle || !notify_enabled || !link_secured ||
-                notify_epoch != atomic_load(&connection_epoch)) break;
-
-            struct os_mbuf *om = ble_hs_mbuf_from_flat(notify, notify_len);
-            const int rc = om == NULL ? BLE_HS_ENOMEM :
-                ble_gatts_notify_custom(notify_handle, tx_value_handle, om);
-            if (rc == 0) {
-                atomic_fetch_add(&tx_notifications_total, 1);
-                atomic_fetch_add(&tx_bytes_total, (uint32_t)notify_len);
-                if (completed_capture_records != 0) {
-                    atomic_fetch_add(&tx_capture_packets_total, completed_capture_records);
-                }
-                sent = true;
-                break;
-            }
-            if (rc != BLE_HS_ENOMEM) {
-                (void)ble_gap_terminate(notify_handle, BLE_ERR_REM_USER_CONN_TERM);
-                break;
-            }
-
-            /* A completion notification normally wakes us immediately when
-             * NimBLE frees mbufs. New output also wakes this task, so retrying
-             * is event-driven rather than polling. */
-            if (esp_timer_get_time() - retry_started >= 1000000) {
-                (void)ble_gap_terminate(notify_handle, BLE_ERR_REM_USER_CONN_TERM);
-                break;
-            }
-            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(250));
-        }
-
-        if (!sent) atomic_fetch_add(&tx_notify_failures_total, 1);
-
-        /* If a failed notification contained the first bytes of a large frame,
-         * discard that remainder. Continuing it would create a syntactically
-         * valid but corrupt stream if the link stays up long enough to dequeue
-         * more data before termination completes. */
-        if (!sent && have_slot && slot_offset != 0) {
-            release_tx_slot(slot_index);
-            have_slot = false;
-            slot_offset = 0;
-        }
-    }
 }
 
 bool lp_ble_short_id(char out[8])
@@ -874,7 +642,7 @@ bool lp_ble_short_id(char out[8])
 esp_err_t lp_ble_init(lp_ble_rx_callback_t callback)
 {
     rx_callback = callback;
-    if (!lp_outq_init(&tx_queue, LP_BLE_TX_QUEUE_DEPTH)) return ESP_ERR_NO_MEM;
+    if (!lp_ble_tx_init()) return ESP_ERR_NO_MEM;
 
     esp_err_t err = nimble_port_init();
     if (err != ESP_OK) return err;
@@ -918,9 +686,7 @@ esp_err_t lp_ble_init(lp_ble_rx_callback_t callback)
     if (rc != 0) return ESP_FAIL;
 
     ble_store_config_init();
-    if (xTaskCreate(tx_task, "lp_ble_tx", 4096, NULL, 3, &tx_task_handle) != pdPASS) {
-        return ESP_ERR_NO_MEM;
-    }
+    if (!lp_ble_tx_start()) return ESP_ERR_NO_MEM;
     nimble_port_freertos_init(host_task);
     return ESP_OK;
 }
@@ -934,7 +700,7 @@ void lp_ble_begin_enrollment(void)
 static void enroll_on_host(struct ble_npl_event *event)
 {
     (void)event;
-    if (!owner_store_ready || delete_other_bonds(owner_valid ? &owner : NULL) != 0) {
+    if (!lp_ble_owner_store_ready() || lp_ble_owner_prune() != 0) {
         lp_rs_enroll_done(ESP_FAIL);
         return;
     }
@@ -961,51 +727,11 @@ bool lp_ble_credential_ready(uint32_t epoch)
     return lp_ble_session_ready(epoch) && owner_authenticated;
 }
 
-static bool write_for_epoch(const uint8_t *data, size_t len, bool control, uint32_t epoch)
-{
-    const uint16_t handle = conn_handle;
-    if (data == NULL || len == 0 || len > LP_BLE_MAX_WRITE_LEN ||
-        handle == LP_BLE_INVALID_CONN_HANDLE || !lp_ble_session_ready(epoch)) return false;
-
-    uint8_t slot_index;
-    if (!lp_outq_acquire(&tx_queue, control, &slot_index)) return false;
-
-    ble_tx_slot_t *slot = &tx_slots[slot_index];
-    slot->conn_handle = handle;
-    slot->epoch = epoch;
-    slot->control = control;
-    // An empty record before every frame also repairs a subscribe-off/on
-    // transition that abandoned a partly emitted record on this connection.
-    slot->len = (uint16_t)(len + 1);
-    slot->data[0] = 0;
-    memcpy(slot->data + 1, data, len);
-    if (!lp_outq_commit(&tx_queue, slot_index, control)) return false;
-    if (tx_task_handle != NULL) xTaskNotifyGive(tx_task_handle);
-    return true;
-}
-
-bool lp_ble_write(const uint8_t *data, size_t len, bool control)
-{
-    const uint32_t epoch = lp_ble_epoch();
-    if (!lp_ble_session_ready(epoch)) return true;
-    return write_for_epoch(data, len, control, epoch);
-}
-
-bool lp_ble_write_reply(const uint8_t *data, size_t len, uint32_t epoch)
-{
-    return write_for_epoch(data, len, true, epoch);
-}
-
 void lp_ble_get_stats(lp_ble_stats_t *out)
 {
     if (out == NULL) return;
     memset(out, 0, sizeof(*out));
-    out->bytes_total = atomic_load(&tx_bytes_total);
-    out->notifications_total = atomic_load(&tx_notifications_total);
-    out->notify_failures_total = atomic_load(&tx_notify_failures_total);
-    out->capture_packets_total = atomic_load(&tx_capture_packets_total);
-    out->queue_capacity = LP_BLE_TX_QUEUE_DEPTH;
-    out->queue_depth = lp_outq_depth(&tx_queue);
+    lp_ble_tx_stats(out);
     const uint16_t handle = conn_handle;
     if (handle != LP_BLE_INVALID_CONN_HANDLE) out->flags |= LP_BLE_STATS_CONNECTED;
     if (notify_enabled) out->flags |= LP_BLE_STATS_NOTIFY_ENABLED;
