@@ -27,6 +27,8 @@ typedef struct {
     uint32_t ble_tx_phy;
     uint32_t ble_rx_phy;
 } lp_platform_stats_t;
+// Mirrored by `PlatformStats` in src/runtime/ffi.rs, which asserts the same size.
+_Static_assert(sizeof(lp_platform_stats_t) == 19 * sizeof(uint32_t), "lp_platform_stats_t layout");
 
 void lp_rs_run(void) __attribute__((noreturn));
 void lp_rs_capture(const uint8_t *, size_t, uint64_t, int8_t, uint8_t, uint8_t);

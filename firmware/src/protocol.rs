@@ -18,14 +18,56 @@ pub const TX_REPORT: u16 = 4;
 /// synthetic MAC configuration and driver ABI on the bench before enabling.
 pub const MAC_ACK_QUALIFIED: bool = false;
 
+/// A compact Lab report covers only a signed SHB in the Lab TX frame format,
+/// sent between two locally administered unicast addresses.
 pub fn tx_report(flags: u16, packet: &[u8]) -> bool {
     flags == (TX_REPORT | TX_COMPACT_RESULT)
-        && packet.len() >= 36
-        && packet[..2] == [8, 0]
+        && packet.len() >= frame::LAB_GN_BASIC + 4
+        && packet[..2] == [frame::DATA, 0]
         && packet[4..6] == [2, 0]
         && packet[10..12] == [2, 0]
         && packet[4..10] != packet[10..16]
-        && packet[30..34] == [137, 71, 0x12, 0]
+        && packet[frame::LAB_GN_BASIC - 2..frame::LAB_GN_BASIC + 2]
+            == [
+                frame::LLC_SNAP_ITS[6],
+                frame::LLC_SNAP_ITS[7],
+                frame::GN_SECURED,
+                0,
+            ]
+}
+
+/// 802.11 and LLC/SNAP facts shared by the wire policy and receive statistics.
+pub mod frame {
+    /// Frame control byte 0 of a plain (non-QoS) data frame.
+    pub const DATA: u8 = 0x08;
+    /// LLC/SNAP header carrying EtherType 0x8947 (GeoNetworking).
+    pub const LLC_SNAP_ITS: [u8; 8] = [0xaa, 0xaa, 0x03, 0, 0, 0, 0x89, 0x47];
+    /// The Lab TX frame: a 24-byte data header, then LLC/SNAP, then the Basic Header.
+    pub const LAB_MAC_HEADER: usize = 24;
+    pub const LAB_GN_BASIC: usize = LAB_MAC_HEADER + LLC_SNAP_ITS.len();
+    /// Basic Header next-header values: Common Header, or a secured packet.
+    pub const GN_COMMON: u8 = 0x11;
+    pub const GN_SECURED: u8 = 0x12;
+
+    /// Data frame without the protected bit, and with ToDS/FromDS clear.
+    pub fn is_lab_data(frame: &[u8]) -> bool {
+        frame.len() >= 2 && frame[0] == DATA && frame[1] & 3 == 0
+    }
+
+    /// MAC header length of any unprotected 802.11 data frame, including the
+    /// four-address, QoS and HT control variants. `None` for other frames.
+    pub fn data_header_len(frame: &[u8]) -> Option<usize> {
+        if frame.len() < 2 || frame[0] & 0x0f != DATA || frame[1] & 0x40 != 0 {
+            return None;
+        }
+        let qos = frame[0] & 0x80 != 0;
+        Some(
+            LAB_MAC_HEADER
+                + if frame[1] & 0x03 == 0x03 { 6 } else { 0 }
+                + if qos { 2 } else { 0 }
+                + if qos && frame[1] & 0x80 != 0 { 4 } else { 0 },
+        )
+    }
 }
 #[path = "ctg1.rs"]
 pub mod ctg1;
@@ -34,18 +76,17 @@ pub use ctg1::{INVALID_CRC, INVALID_SIZE, INVALID_STATE, NOT_SUPPORTED, NO_MEM, 
 /// Basic Header in the Lab app's 24-byte 802.11 data + 8-byte LLC/SNAP format.
 /// Octets are version/next header, reserved, lifetime, remaining hop limit.
 pub fn geonetworking_lifetime_us(packet: &[u8]) -> Option<i64> {
-    const LLC_SNAP_GN: [u8; 8] = [0xaa, 0xaa, 0x03, 0, 0, 0, 0x89, 0x47];
+    use frame::*;
     const LIFETIME_BASE_US: [u64; 4] = [50_000, 1_000_000, 10_000_000, 100_000_000];
 
-    if packet.len() < 36
-        || packet[0] != 0x08
-        || packet[1] & 3 != 0
-        || packet[24..32] != LLC_SNAP_GN
-        || !matches!(packet[32], 0x11 | 0x12)
+    if packet.len() < LAB_GN_BASIC + 4
+        || !is_lab_data(packet)
+        || packet[LAB_MAC_HEADER..LAB_GN_BASIC] != LLC_SNAP_ITS
+        || !matches!(packet[LAB_GN_BASIC], GN_COMMON | GN_SECURED)
     {
         return None;
     }
-    let encoded = packet[34];
+    let encoded = packet[LAB_GN_BASIC + 2];
     let multiplier = u64::from(encoded >> 2);
     let base = usize::from(encoded & 3);
     Some((multiplier * LIFETIME_BASE_US[base]) as i64)
