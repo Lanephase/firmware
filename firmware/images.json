@@ -351,6 +351,53 @@
           }
         }
       }
+    },
+    {
+      "id": "waveshare-c5-mini-kit",
+      "chip": "ESP32-C5",
+      "manufacturerURL": "https://www.waveshare.com/esp32-c5-mini-kit.htm",
+      "hints": {
+        "en": "4 MB flash · On -U variants, connect the antenna before use.",
+        "de": "4 MB Flash · Bei -U-Varianten vor dem Betrieb die Antenne anschließen.",
+        "es": "Memoria flash de 4 MB · En las variantes -U, conecta la antena antes de usarlo.",
+        "fr": "Mémoire flash 4 Mo · Sur les variantes -U, branchez l’antenne avant utilisation.",
+        "nl": "4 MB flashgeheugen · Sluit bij -U-varianten de antenne aan vóór gebruik.",
+        "pl": "Pamięć flash 4 MB · W wariantach -U przed użyciem podłącz antenę.",
+        "pt-PT": "Memória flash de 4 MB · Nas variantes -U, ligue a antena antes de utilizar."
+      },
+      "releaseEnabled": false,
+      "manufacturer": "Waveshare",
+      "settings": {
+        "version": 1,
+        "code": 7,
+        "flags": 28
+      },
+      "flashMiB": 4,
+      "name": "Waveshare ESP32-C5-MINI-KIT",
+      "note": "One image for all four MINI-KIT variants. The -U variants use an external IPEX antenna. Connect it before use.",
+      "experimental": false,
+      "contract": {
+        "version": 1,
+        "protocolMajor": 1,
+        "minimumAppVersion": "0.1.0",
+        "developmentCertificates": false,
+        "profiles": {
+          "community": [
+            "ble",
+            "usb",
+            "recovery"
+          ],
+          "production": [
+            "ble",
+            "usb"
+          ],
+          "lab": [
+            "ble",
+            "usb",
+            "recovery"
+          ]
+        }
+      }
     }
   ],
   "firmwares": [
@@ -364,7 +411,8 @@
         "waveshare-c5-touch-lcd-169",
         "joyit-sbc-esp32c5",
         "otm-i5r-r1",
-        "waveshare-c5-lcd-147"
+        "waveshare-c5-lcd-147",
+        "waveshare-c5-mini-kit"
       ],
       "sdkconfig": null
     }

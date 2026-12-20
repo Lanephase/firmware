@@ -18,11 +18,13 @@ and splits the rest after `0x20000` into two equal OTA slots.
 | `waveshare-c5-zero` | [Waveshare ESP32-C5-Zero](https://www.waveshare.com/esp32-c5-zero.htm) | 4 MiB | 1,920 KiB | External IPEX antenna on GPIO26, no LED | Tested upstream ([CITS-to-go](https://codeberg.org/sascha8a/cits-to-go) #37). Lanephase changes have not run on it |
 | `joyit-sbc-esp32c5` | [joy-it SBC-ESP32-C5](https://joy-it.net/en/products/SBC-ESP32-C5) | 4 MiB | 1,920 KiB | No LED (WS2812). Conservative 4 MiB limit | Untested |
 | `otm-i5r-r1` | [OpenTrafficMap receiver node](https://opentrafficmap.org/) | 8 MiB | 3,968 KiB | No LED (WS2812-type chain) | Untested |
+| `waveshare-c5-mini-kit` | [Waveshare ESP32-C5-MINI-KIT](https://docs.waveshare.com/ESP32-C5-MINI-KIT) | 4 MiB | 1,920 KiB | No PSRAM, no LED (WS2812B on GPIO27). External IPEX antenna on the -U variants | Untested |
 
 Every board offers the Community, Lab and Production profiles. The 4 MiB
 boards fit the Lab image with at least 10 % of an OTA slot to spare.
 
-Connect an antenna to the Zero before powering it. On the joy-it board use
+Connect an antenna to the Zero and to the -U variants of the MINI-KIT before
+powering them. On the joy-it board use
 the USB-C port labelled USB, not UART. On the OpenTrafficMap node use the
 ESP32's internal USB-C port, not the CH343 serial port.
 
@@ -87,6 +89,20 @@ link awaiting packets (cyan), receive activity (green), firmware update progress
 (amber) or an error (red). It stays dim and steady. Switch it off in the app's
 Receiver Settings, or omit it from a build with
 `CONFIG_LP_FEATURE_STATUS_LIGHT=n`. It uses the onboard WS2812B on GPIO8.
+
+## Waveshare ESP32-C5-MINI-KIT
+
+![Waveshare ESP32-C5-MINI-KIT-U](../firmware/artwork/waveshare-c5-mini-kit.png)
+
+Product photograph of the -U variant by Waveshare. One image serves all four
+variants (-KIT and -M with the module's PCB antenna, -U and -UM with an IPEX
+connector for the supplied FPC antenna). See the
+[board documentation](https://docs.waveshare.com/ESP32-C5-MINI-KIT) and
+[schematic](https://github.com/waveshareteam/ESP32-C5-MINI-KIT/tree/main/schematic).
+The module has 4 MB flash and no PSRAM, so the board uses the same
+internal-heap settings as the LCD 1.47. The USB-C port is the ESP32-C5's own
+USB Serial/JTAG. The RGB LED (WS2812B on GPIO27) stays off, and the CHG LED is
+driven by the charger. No Lanephase build has run on this board yet.
 
 ## Headless boards
 

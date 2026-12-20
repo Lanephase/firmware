@@ -22,6 +22,16 @@ class ReleaseIndex(unittest.TestCase):
         self.assertEqual(narrow["flashMiB"], 4)
         self.assertEqual(len({b["png"] for b in boards}), len(boards))
 
+    def test_boards_without_psram_save_internal_heap(self):
+        boards = {b["id"]: b for b in release.catalog()}
+        for name in ("waveshare-c5-lcd-147", "waveshare-c5-mini-kit"):
+            self.assertEqual(boards[name]["flashMiB"], 4)
+            defaults = (ROOT / "boards" / (name + ".defaults")).read_text()
+            self.assertIn("CONFIG_LP_BLE_OUTPUT_SLOTS=6\n", defaults)
+            for option in ("IRAM_OPT", "EXTRA_IRAM_OPT", "RX_IRAM_OPT"):
+                self.assertIn(f"# CONFIG_ESP_WIFI_{option} is not set\n", defaults)
+        self.assertFalse(boards["waveshare-c5-mini-kit"]["releaseEnabled"])
+
     def test_open_identity_and_single_signature(self):
         board = release.catalog()[0]["id"]
         data = bytearray(8192)
