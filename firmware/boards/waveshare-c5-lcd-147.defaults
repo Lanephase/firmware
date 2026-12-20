@@ -5,3 +5,13 @@
 CONFIG_LP_BOARD_WAVESHARE_LCD_147=y
 CONFIG_LV_USE_CLIB_MALLOC=y
 CONFIG_COMPILER_OPTIMIZATION_SIZE=y
+
+# Without PSRAM, EXT_RAM_BSS buffers, NimBLE and the Wi-Fi driver all live in
+# internal SRAM. The release defaults left about 11 KB after Wi-Fi start, so
+# the lab image boot-looped, or esp_image_verify() failed with ESP_ERR_NO_MEM
+# (0x101) during an update, reported as 0x1503. These four lines measured 44 KB
+# free after Wi-Fi start and a successful lab update.
+CONFIG_LP_BLE_OUTPUT_SLOTS=6
+# CONFIG_ESP_WIFI_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_EXTRA_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_RX_IRAM_OPT is not set
