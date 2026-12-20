@@ -45,7 +45,7 @@ This repository specifies the receiver side of that connection in
 ## Choose a board
 
 The **Waveshare ESP32-C5-Touch-LCD-1.69** is the reference board. It and the
-**Waveshare ESP32-C5-LCD-1.47** are enabled for releases. Four more ESP32-C5
+**Waveshare ESP32-C5-LCD-1.47** are enabled for releases. Five more ESP32-C5
 boards from Waveshare, Seeed Studio, joy-it and OpenTrafficMap have build
 profiles. Select the profile that
 matches the actual hardware. The [board list](docs/BOARDS.md) shows flash

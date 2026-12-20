@@ -1,0 +1,16 @@
+# Waveshare ESP32-C5-MINI-KIT (-KIT, -M, -U, -UM). images.json sets the flash size.
+# https://docs.waveshare.com/ESP32-C5-MINI-KIT
+# Waveshare: ESP32-C5-MINI-1 series module, 4 MB flash. Espressif lists only
+# the -N4 modules with 4 MB flash, and those have no PSRAM.
+# Native USB Serial/JTAG on GPIO13/GPIO14, no USB-UART bridge.
+# No antenna switch: the -U variants have only the module's IPEX connector.
+# The only LED is a WS2812B-1010 on GPIO27, which is also a strapping pin and
+# cannot be driven by a plain GPIO level. CHG is driven by the charger.
+# CONFIG_LP_LED_ENABLED is not set
+
+# Without PSRAM, use the internal-heap settings measured on the
+# Waveshare ESP32-C5-LCD-1.47 (no PSRAM either). Not measured on this board.
+CONFIG_LP_BLE_OUTPUT_SLOTS=6
+# CONFIG_ESP_WIFI_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_EXTRA_IRAM_OPT is not set
+# CONFIG_ESP_WIFI_RX_IRAM_OPT is not set
