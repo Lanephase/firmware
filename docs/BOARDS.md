@@ -92,9 +92,11 @@ Receiver Settings, or omit it from a build with
 
 ## Waveshare ESP32-C5-MINI-KIT
 
-![Waveshare ESP32-C5-MINI-KIT-U](../firmware/artwork/waveshare-c5-mini-kit.png)
+![Lanephase ESP32-C5-MINI-KIT-U rendering](../firmware/artwork/waveshare-c5-mini-kit.png)
 
-Product photograph of the -U variant by Waveshare. One image serves all four
+A generated illustration of the -U variant, drawn after the
+[product photograph](https://docs.waveshare.com/ESP32-C5-MINI-KIT) and the
+vendor pinout. One image serves all four
 variants (-KIT and -M with the module's PCB antenna, -U and -UM with an IPEX
 connector for the supplied FPC antenna). See the
 [board documentation](https://docs.waveshare.com/ESP32-C5-MINI-KIT) and
