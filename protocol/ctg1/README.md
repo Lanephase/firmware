@@ -264,7 +264,8 @@ SHA-256 over domain-separated transcripts, where `H` is SHA-256:
 
 The JSON is one object without insignificant whitespace, stored and returned
 byte for byte. The receiver checks the signature and the minified form and never
-interprets fields. A licence counts only while it verifies under the stored
+interprets fields. Their meaning (schema `license.version`, feature names
+`license.features`) is defined in [LICENSING.md](../../docs/LICENSING.md#licence-object-schema-1). A licence counts only while it verifies under the stored
 issuer and device keys. Status and the licensed flag are hints. A client
 unlocks nothing on them: it verifies the record against its own copy of the
 issuer key, compares the device point and checks a proof over a fresh random
