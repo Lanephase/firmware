@@ -33,6 +33,15 @@ unsafe extern "C" {
         length: usize,
         out: *mut u8,
     ) -> u8;
+    pub(super) fn lp_license(
+        usb: bool,
+        epoch: u32,
+        op: u8,
+        data: *const u8,
+        length: usize,
+        out: *mut u8,
+    ) -> u8;
+    pub(super) fn lp_license_provisioned() -> bool;
     pub(super) fn lp_platform_slot() -> u32;
     pub(super) fn lp_ble_credential_ready(epoch: u32) -> bool;
     pub(super) fn lp_platform_display() -> bool;

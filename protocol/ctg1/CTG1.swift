@@ -2,7 +2,7 @@
 enum CTG1 {
   static let frame: UInt8 = 1
   static let major: UInt16 = 1
-  static let minor: UInt16 = 1
+  static let minor: UInt16 = 2
   static let maxChunk: Int = 1024
   static let discoveryTimeout: Int = 2
   static let profileDevelopment: UInt8 = 0
@@ -40,6 +40,10 @@ enum CTG1 {
   static let dccRequestHeader: UInt16 = 16
   static let dccSnapshot: UInt8 = 16
   static let dccSnapshotHeader: UInt16 = 92
+  static let license: UInt8 = 17
+  static let licenseHeader: UInt16 = 16
+  static let licensed: UInt8 = 18
+  static let licensedHeader: UInt16 = 16
   static let dccSample: UInt8 = 64
   static let dccSampleHeader: UInt16 = 16
   static let ccaProbe: UInt8 = 65
@@ -53,6 +57,7 @@ enum CTG1 {
   static let featureDccDiagnostics: UInt32 = 64
   static let featureTxReport: UInt32 = 128
   static let featureMacAck: UInt32 = 256
+  static let featureLicense: UInt32 = 512
   static let ok: Int32 = 0
   static let noMem: Int32 = 257
   static let invalidState: Int32 = 259
@@ -149,5 +154,22 @@ enum CTG1 {
   static let updateOpWrite: UInt8 = 2
   static let updateOpFinish: UInt8 = 3
   static let updateOpCancel: UInt8 = 4
+  static let licenseOpStatus: UInt8 = 0
+  static let licenseOpRead: UInt8 = 1
+  static let licenseOpInstall: UInt8 = 2
+  static let licenseOpProve: UInt8 = 3
+  static let licenseOpRemove: UInt8 = 4
+  static let licenseOpProvision: UInt8 = 5
+  static let licenseFlagProvisioned: UInt8 = 1
+  static let licenseFlagDevice: UInt8 = 2
+  static let licenseFlagLicensed: UInt8 = 4
+  static let licenseFlagSecureBoot: UInt8 = 8
+  static let licenseFlagFlashEncryption: UInt8 = 16
+  static let licenseFlagNvsEncryption: UInt8 = 32
+  static let licenseReply: Int = 520
+  static let licenseJsonMax: Int = 384
   static let credentialLengths = [0, 97, 32, 192, 72, 32, 32, 32]
+  static let licenseMinLengths = [0, 0, 66, 32, 0, 65]
+  static let licenseMaxLengths = [0, 0, 448, 32, 0, 65]
+  static let licenseDomain = "Lanephase-License-v1"
 }

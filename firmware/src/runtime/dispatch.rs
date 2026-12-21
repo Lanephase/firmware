@@ -83,6 +83,28 @@ pub(super) async fn input(usb: bool) {
                         .expect("bounded credential reply");
                     origin.reply(&out[..n]);
                 }
+                Request::License { id, op, payload } => {
+                    let mut body = [0; wire::ctg1::LICENSE_REPLY];
+                    let status = if unsafe { lp_update_pending() } || TX_POOL.has_leases() {
+                        wire::ctg1::CREDENTIAL_STATUS_SESSION
+                    } else {
+                        // Synchronous call on the executor. The C boundary checks
+                        // session, owner, provisioning and the issuer signature.
+                        unsafe {
+                            lp_license(
+                                usb,
+                                link_epoch,
+                                op,
+                                payload.as_ptr(),
+                                payload.len(),
+                                body.as_mut_ptr(),
+                            )
+                        }
+                    };
+                    let n = wire::encode_license(&mut out, id, op, status, &body)
+                        .expect("bounded licence reply");
+                    origin.reply(&out[..n]);
+                }
                 Request::Discover { id } => {
                     let mut version = [0; 32];
                     // SAFETY: the C identity writer accepts exactly 32 bytes. All
@@ -95,6 +117,7 @@ pub(super) async fn input(usb: bool) {
                             certificates: !usb && config::LAB_CREDENTIALS,
                             authenticated: !usb && lp_ble_credential_ready(link_epoch),
                             busy: lp_update_pending() || TX_POOL.has_leases(),
+                            license: lp_license_provisioned(),
                         }
                     };
                     if let Ok(n) = wire::encode_capabilities(&mut out, id, facts) {

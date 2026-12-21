@@ -693,6 +693,7 @@ fn discovery_profiles_and_layouts() {
                         busy,
                         certificates: true,
                         display: true,
+                        license: authenticated,
                     };
                     let n = encode_capabilities(&mut out, 42, facts).unwrap();
                     let raw = decode(&out[..n]);
@@ -724,6 +725,8 @@ fn discovery_profiles_and_layouts() {
                         lanephase_firmware::config::LAB_DCC && !lanephase_firmware::config::RX_ONLY
                     );
                     assert_eq!(allowed & ctg1::FEATURE_MAC_ACK, 0);
+                    assert_eq!(word(16) & ctg1::FEATURE_LICENSE != 0, authenticated);
+                    assert_eq!(allowed & ctg1::FEATURE_LICENSE != 0, authenticated && !busy);
                     assert_eq!(
                         allowed & ctg1::FEATURE_TX_REPORT != 0,
                         writable
@@ -749,4 +752,71 @@ fn discovery_profiles_and_layouts() {
             assert!(matches!(parse_record(&raw[..i], usb), Request::Ignore));
         }
     }
+}
+
+fn license_raw(id: u32, op: u8, payload: &[u8]) -> Vec<u8> {
+    let mut raw = b"CTG1\x01\x11\x10\x00".to_vec();
+    raw.extend(id.to_le_bytes());
+    raw.extend([op, 1, 0, 0]);
+    raw.extend(payload);
+    raw
+}
+
+#[test]
+fn license_requests_are_bounded_per_operation_on_both_transports() {
+    for usb in [false, true] {
+        for op in 0..8u8 {
+            let range = ctg1::LICENSE_MIN_LENGTHS
+                .get(usize::from(op))
+                .zip(ctg1::LICENSE_MAX_LENGTHS.get(usize::from(op)));
+            for size in [0, 1, 31, 32, 33, 64, 65, 66, 67, 447, 448, 449] {
+                let payload = vec![0x5a; size];
+                let raw = decode(&frame(license_raw(7, op, &payload)));
+                let valid = range.is_some_and(|(low, high)| (*low..=*high).contains(&size));
+                match parse_record(&raw, usb) {
+                    Request::License {
+                        id: 7,
+                        op: parsed,
+                        payload: parsed_payload,
+                    } => {
+                        assert!(valid, "op {op} size {size}");
+                        assert_eq!(parsed, op);
+                        assert_eq!(parsed_payload, &payload[..]);
+                    }
+                    Request::Ignore => assert!(!valid, "op {op} size {size}"),
+                    other => panic!("unexpected {other:?}"),
+                }
+            }
+        }
+    }
+    let raw = decode(&frame(license_raw(7, ctg1::LICENSE_OP_STATUS, &[])));
+    for i in 0..raw.len() {
+        let mut bad = raw.clone();
+        bad[i] ^= 1;
+        assert!(matches!(parse_record(&bad, false), Request::Ignore));
+    }
+    let mut versioned = license_raw(7, 0, &[]);
+    versioned[13] = 2;
+    assert!(matches!(
+        parse_record(&decode(&frame(versioned)), false),
+        Request::Ignore
+    ));
+}
+
+#[test]
+fn license_reply_has_a_fixed_body() {
+    let mut out = [0; 1200];
+    let mut body = [0u8; ctg1::LICENSE_REPLY];
+    body[0] = ctg1::LICENSE_FLAG_PROVISIONED;
+    body[ctg1::LICENSE_REPLY - 1] = 0xa5;
+    let n = encode_license(&mut out, 9, ctg1::LICENSE_OP_READ, 0, &body).unwrap();
+    let raw = decode(&out[..n]);
+    assert_eq!(
+        raw.len(),
+        usize::from(ctg1::LICENSED_HEADER) + ctg1::LICENSE_REPLY + 4
+    );
+    assert_eq!(&raw[..8], b"CTG1\x01\x12\x10\x00");
+    assert_eq!(&raw[8..16], &[9, 0, 0, 0, ctg1::LICENSE_OP_READ, 1, 0, 0]);
+    assert_eq!(&raw[16..16 + ctg1::LICENSE_REPLY], &body[..]);
+    assert!(encode_license(&mut out[..n - 1], 9, 1, 0, &body).is_err());
 }

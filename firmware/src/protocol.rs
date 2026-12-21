@@ -160,6 +160,11 @@ pub enum Request<'a> {
         major: u16,
         minor: u16,
     },
+    License {
+        id: u32,
+        op: u8,
+        payload: &'a [u8],
+    },
     Ignore,
 }
 
@@ -248,6 +253,28 @@ fn parse_record_for_profile(
         return Request::Credentials {
             id: u32_at(decoded, 8),
             op,
+            payload: &decoded[header..n - 4],
+        };
+    }
+    if decoded[5] == ctg1::LICENSE {
+        // USB is allowed: an install is authorised by the issuer's signature.
+        // The C boundary enforces session, owner and provisioning rules.
+        if header != ctg1::LICENSE_HEADER as usize || n < header + 4 || decoded[13..16] != [1, 0, 0]
+        {
+            return Request::Ignore;
+        }
+        let op = usize::from(decoded[12]);
+        let size = n - header - 4;
+        match (
+            ctg1::LICENSE_MIN_LENGTHS.get(op),
+            ctg1::LICENSE_MAX_LENGTHS.get(op),
+        ) {
+            (Some(&low), Some(&high)) if (low..=high).contains(&size) => {}
+            _ => return Request::Ignore,
+        }
+        return Request::License {
+            id: u32_at(decoded, 8),
+            op: decoded[12],
             payload: &decoded[header..n - 4],
         };
     }
@@ -483,6 +510,7 @@ pub struct Discovery {
     pub certificates: bool,
     pub authenticated: bool,
     pub busy: bool,
+    pub license: bool,
 }
 
 pub fn encode_capabilities(
@@ -507,6 +535,11 @@ pub fn encode_capabilities(
     if facts.display {
         compiled |= FEATURE_DISPLAY;
     }
+    // Set only when an issuer key is provisioned. It identifies no purchase:
+    // clients verify the signed record and the device proof themselves.
+    if facts.license {
+        compiled |= FEATURE_LICENSE;
+    }
     if facts.certificates && facts.profile == PROFILE_DEVELOPMENT {
         compiled |= FEATURE_CERTIFICATES;
     }
@@ -522,6 +555,9 @@ pub fn encode_capabilities(
     let mut allowed = compiled;
     if !facts.authenticated {
         allowed &= !FEATURE_CERTIFICATES;
+    }
+    if facts.busy {
+        allowed &= !FEATURE_LICENSE;
     }
     if facts.busy || layout == 0 {
         allowed &= !(FEATURE_LAB
@@ -564,6 +600,21 @@ pub fn encode_credentials(
 ) -> Result<usize, BufferTooSmall> {
     let mut e = Encoder::new(out)?;
     e.bytes(&header(ctg1::CREDENTIALS, ctg1::CREDENTIALS_HEADER))?;
+    e.bytes(&id.to_le_bytes())?;
+    e.bytes(&[op, 1, status, 0])?;
+    e.bytes(body)?;
+    e.finish()
+}
+
+pub fn encode_license(
+    out: &mut [u8],
+    id: u32,
+    op: u8,
+    status: u8,
+    body: &[u8; ctg1::LICENSE_REPLY],
+) -> Result<usize, BufferTooSmall> {
+    let mut e = Encoder::new(out)?;
+    e.bytes(&header(ctg1::LICENSED, ctg1::LICENSED_HEADER))?;
     e.bytes(&id.to_le_bytes())?;
     e.bytes(&[op, 1, status, 0])?;
     e.bytes(body)?;
