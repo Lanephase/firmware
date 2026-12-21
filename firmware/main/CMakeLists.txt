@@ -31,7 +31,7 @@ if(CONFIG_SECURE_BOOT AND NOT LP_PRODUCTION_BOARD)
 endif()
 
 idf_component_register(
-    SRCS "platform.c" "usb_link.c" "radio.c" "lp_outq.c" "lp_ble.c" "lp_ble_owner.c" "lp_ble_tx.c" "update.c" "settings.c"
+    SRCS "platform.c" "usb_link.c" "radio.c" "lp_outq.c" "lp_ble.c" "lp_ble_owner.c" "lp_ble_tx.c" "update.c" "settings.c" "license.c" "license_crypto.c"
     PRIV_REQUIRES efuse mbedtls app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_driver_rmt esp_hw_support
     INCLUDE_DIRS "."
 )
@@ -90,6 +90,8 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     LP_SETTINGS_BOARD=${lp_code} LP_SETTINGS_FLAGS=${lp_flags})
 
 target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,-u,lp_lab_credentials")
+# Referenced only from the Rust archive, which links after this component.
+target_link_options(${COMPONENT_LIB} INTERFACE "-Wl,-u,lp_license" "-Wl,-u,lp_license_provisioned")
 # Only developer builds contain the isolated laboratory authority client.
 if(NOT CONFIG_SECURE_BOOT AND NOT CONFIG_SECURE_SIGNED_ON_UPDATE_NO_SECURE_BOOT)
     target_sources(${COMPONENT_LIB} PRIVATE lab_credentials.c)

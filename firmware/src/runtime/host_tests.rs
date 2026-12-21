@@ -97,6 +97,14 @@ extern "C" fn enroll() {
 extern "C" fn credentials(_: u32, _: u8, _: *const u8, _: usize, _: *mut u8) -> u8 {
     8
 }
+#[export_name = "lp_license"]
+extern "C" fn license(_: bool, _: u32, _: u8, _: *const u8, _: usize, _: *mut u8) -> u8 {
+    8
+}
+#[export_name = "lp_license_provisioned"]
+extern "C" fn license_provisioned() -> bool {
+    false
+}
 #[export_name = "lp_platform_update"]
 extern "C" fn update(_: bool, _: u32, _: u8, _: u32, _: *const u8, _: usize) -> i32 {
     wire::NOT_SUPPORTED

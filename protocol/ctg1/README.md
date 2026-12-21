@@ -129,11 +129,13 @@ header and no payload. Offsets refer to decoded bytes before the CRC.
 
 Feature bits 0–5 represent capture, statistics, lab submission, lab
 certificates, signed OTA and display respectively. Bit 6 advertises read-only
-DCC diagnostics on Lab builds. Bits 7 and 8 describe [unicast TX reports](#lab-unicast-tx-report). Unknown bits must never
+DCC diagnostics on Lab builds. Bits 7 and 8 describe [unicast TX reports](#lab-unicast-tx-report).
+Bit 9 (contract 1.2) means an issuer key for [signed licences](#signed-licence-types-17-and-18) is provisioned. Unknown bits must never
 enable a feature. RX-only builds must clear bit 2 in both masks. The authority
 for each operation remains in the firmware, including all existing owner,
 pairing, update and profile checks. Never add authorization based solely on
-the capability mask. No capability identifies a purchase.
+the capability mask. No capability identifies a purchase; bit 9 only says that
+the receiver can hold a signed licence.
 
 Use a separate discovery timeout. A legacy timeout must not trigger the OTA
 timeout path or disconnect a working receiver. Bind the response to the
@@ -225,6 +227,50 @@ should start a new counter epoch when uptime decreases. Sample sequence is
 source-provided and uses modulo-2^32 ordering. A query neither accepts a sample
 nor refreshes sample age; age is computed from the monotonic firmware timer at
 the time of the query.
+
+## Signed licence, types 17 and 18
+
+Contract 1.2 adds an optional licence record. Request type 17 and reply type 18
+use a 16-byte header: transaction ID (UInt32 at 8), operation, version 1,
+status (zero in requests) and zero at 12–15. Both USB and BLE carry them.
+Status values are `credentialStatus`. The reply body is always 520 bytes and is
+zeroed when the status is not ok.
+
+| Offset in body | Field |
+| ---: | --- |
+| 0 | Flags: provisioned 1, device key 2, licensed 4, Secure Boot 8, flash encryption 16, NVS encryption 32 |
+| 1 | Reserved, zero |
+| 2 | UInt16 JSON length, zero without a valid licence |
+| 4 | Device point, 65 bytes X9.63 uncompressed P-256 |
+| 69 | Signature, 64 bytes raw r‖s |
+| 133 | JSON, up to 384 bytes, then zero padding |
+
+| Op | Request payload | Who | Result |
+| --- | --- | --- | --- |
+| 0 Status | empty | USB or secured BLE session | Flags and JSON length only |
+| 1 Read | empty | USB or secured BLE session | Device point and the licence; creates the device key on first use |
+| 2 Install | signature + JSON (66–448 bytes) | USB or secured BLE session | Stored after verification, then as Read |
+| 3 Prove | 32 random bytes | USB or secured BLE session | Device point and a proof signature in the signature field |
+| 4 Remove | empty | USB or authenticated owner | Licence erased |
+| 5 Provision | issuer point, 65 bytes | USB only, once | Issuer key stored |
+
+Every operation except Status and Provision answers `unsupported` until the
+issuer key is provisioned. The issuer key is never replaced over the protocol
+and the device key never leaves the receiver. Signatures are ECDSA P-256 with
+SHA-256 over domain-separated transcripts, where `H` is SHA-256:
+
+    licence = "Lanephase-License-v1" || "L" || H(device point) || JSON
+    proof   = "Lanephase-License-v1" || "P" || H(device point) || challenge
+
+The JSON is one object without insignificant whitespace, stored and returned
+byte for byte. The receiver checks the signature and the minified form and never
+interprets fields. A licence counts only while it verifies under the stored
+issuer and device keys. Status and the licensed flag are hints. A client
+unlocks nothing on them: it verifies the record against its own copy of the
+issuer key, compares the device point and checks a proof over a fresh random
+challenge. Without Secure Boot, flash encryption and NVS encryption, anyone
+with physical access can read the device key or replace the issuer key. See
+the [licensing guide](../../docs/LICENSING.md).
 
 ## Lab unicast TX report
 

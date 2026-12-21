@@ -15,3 +15,10 @@
 
 #define LP_NVS_LAB_NAMESPACE "lp_test"
 #define LP_NVS_LAB_VAULT "vault1"
+
+/* Signed licence. The issuer key is written once; a factory reset keeps all
+ * three entries because the licence is bound to the device key. */
+#define LP_NVS_LICENSE_NAMESPACE "lp-license"
+#define LP_NVS_LICENSE_ISSUER "issuer-v1"
+#define LP_NVS_LICENSE_DEVICE "device-v1"
+#define LP_NVS_LICENSE_RECORD "record-v1"

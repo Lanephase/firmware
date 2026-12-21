@@ -1,0 +1,215 @@
+"""Drive main/license.c on the host and sign with scripts/license.py, end to end."""
+
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = Path(__file__).resolve().parents[1]
+with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
+    import ctg1
+    import license as tool
+
+OPS = ctg1.SCHEMA["licenseOps"]
+STATUS = ctg1.SCHEMA["credentialStatus"]
+FLAG = ctg1.SCHEMA["licenseFlags"]
+OWNER, BONDED, NOBODY = 1, 2, 0
+
+
+def crypto_flags():
+    """Compiler flags for libcrypto, or None when OpenSSL 3 headers are missing."""
+    for command in (["pkg-config", "--cflags", "--libs", "libcrypto"],):
+        if shutil.which(command[0]):
+            result = subprocess.run(command, capture_output=True, text=True)
+            if result.returncode == 0:
+                return result.stdout.split()
+    for prefix in ("/opt/homebrew/opt/openssl@3", "/usr/local/opt/openssl@3"):
+        if (Path(prefix) / "include/openssl/ec.h").exists():
+            return [f"-I{prefix}/include", f"-L{prefix}/lib", "-lcrypto"]
+    if Path("/usr/include/openssl/ec.h").exists():
+        return ["-lcrypto"]
+    return None
+
+
+def p256_key(directory, name):
+    path = Path(directory) / name
+    subprocess.run(["openssl", "genpkey", "-algorithm", "EC", "-pkeyopt", "ec_paramgen_curve:P-256",
+                    "-out", str(path)], check=True, capture_output=True)
+    return path
+
+
+class Receiver:
+    def __init__(self, binary):
+        self.process = subprocess.Popen([str(binary)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+
+    def __call__(self, op, payload=b"", usb=True, epoch=OWNER):
+        self.process.stdin.write(f"{int(usb)} {epoch} {op} {payload.hex() or '-'}\n")
+        self.process.stdin.flush()
+        status, body = self.process.stdout.readline().split()
+        return int(status), bytes.fromhex(body)
+
+    def command(self, text):
+        self.process.stdin.write(text + "\n")
+        self.process.stdin.flush()
+
+    def close(self):
+        self.process.stdin.close()
+        self.process.wait(5)
+        self.process.stdout.close()
+
+
+@unittest.skipIf(crypto_flags() is None, "OpenSSL 3 development headers are required")
+class SignedLicence(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.work = tempfile.TemporaryDirectory()
+        cls.binary = Path(cls.work.name) / "license_host"
+        subprocess.run(["cc", "-std=c11", "-Wall", "-Wextra", "-Werror", "-Wno-deprecated-declarations",
+                        "-I", str(ROOT / "main"), str(ROOT / "tests/c/license_host.c"), "-o", str(cls.binary),
+                        *crypto_flags()], check=True)
+        cls.issuer_key = p256_key(cls.work.name, "issuer.pem")
+        cls.other_key = p256_key(cls.work.name, "other.pem")
+        cls.issuer = tool.point_from_pem(cls.issuer_key.read_bytes())
+        cls.other = tool.point_from_pem(cls.other_key.read_bytes())
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.work.cleanup()
+
+    def setUp(self):
+        self.rx = Receiver(self.binary)
+        self.addCleanup(self.rx.close)
+
+    def provision(self):
+        status, body = self.rx(OPS["provision"], self.issuer)
+        self.assertEqual(status, STATUS["ok"])
+        self.assertTrue(body[0] & FLAG["provisioned"])
+
+    def device(self):
+        status, body = self.rx(OPS["read"])
+        self.assertEqual(status, STATUS["ok"])
+        return tool.describe(body)[1]
+
+    def test_unprovisioned_receiver_is_inert(self):
+        status, body = self.rx(OPS["status"])
+        self.assertEqual((status, body[0] & FLAG["provisioned"]), (STATUS["ok"], 0))
+        for op in ("read", "prove", "remove"):
+            payload = bytes(32) if op == "prove" else b""
+            self.assertEqual(self.rx(OPS[op], payload)[0], STATUS["unsupported"])
+        record = bytes(64) + b'{"a":1}'
+        self.assertEqual(self.rx(OPS["install"], record)[0], STATUS["unsupported"])
+
+    def test_issuer_key_is_write_once_over_usb_and_must_be_on_the_curve(self):
+        self.assertEqual(self.rx(OPS["provision"], self.issuer, usb=False)[0], STATUS["session"])
+        bad = bytearray(self.issuer)
+        bad[-1] ^= 1
+        self.assertEqual(self.rx(OPS["provision"], bytes(bad))[0], STATUS["invalid"])
+        self.assertEqual(self.rx(OPS["provision"], b"\x02" + self.issuer[1:])[0], STATUS["invalid"])
+        self.provision()
+        self.assertEqual(self.rx(OPS["provision"], self.other)[0], STATUS["exists"])
+
+    def test_issued_licence_installs_reads_back_and_survives_status(self):
+        self.provision()
+        device = self.device()
+        self.assertEqual(device, self.device(), "the device key is created once")
+        record = tool.issue('{ "v": 1, "tier": "pro", "name": "Grüße" }', device, self.issuer, self.issuer_key)
+        self.assertEqual(record[64:], '{"v":1,"tier":"pro","name":"Grüße"}'.encode())
+        status, body = self.rx(OPS["install"], record, usb=False, epoch=BONDED)
+        self.assertEqual(status, STATUS["ok"])
+        flags, point, signature, data = tool.describe(body)
+        self.assertIn("licensed", flags)
+        self.assertEqual((point, signature + data), (device, record))
+        self.assertTrue(tool.check_record(signature + data, point, self.issuer))
+        status, body = self.rx(OPS["status"], usb=False, epoch=BONDED)
+        self.assertEqual(body[0] & FLAG["licensed"], FLAG["licensed"])
+        self.assertEqual(int.from_bytes(body[2:4], "little"), len(record) - 64)
+        self.assertEqual(body[4:], bytes(len(body) - 4), "status discloses no key or record")
+
+    def test_foreign_device_wrong_issuer_and_tampering_are_rejected(self):
+        self.provision()
+        device = self.device()
+        foreign = tool.point_from_pem(p256_key(self.work.name, "foreign.pem").read_bytes())
+        cases = {
+            "other device": tool.sign(tool.transcript(b"L", foreign, b'{"v":1}'), self.issuer_key) + b'{"v":1}',
+            "other issuer": tool.sign(tool.transcript(b"L", device, b'{"v":1}'), self.other_key) + b'{"v":1}',
+            "proof label": tool.sign(tool.transcript(b"P", device, b'{"v":1}'), self.issuer_key) + b'{"v":1}',
+        }
+        record = tool.issue('{"v":1}', device, self.issuer, self.issuer_key)
+        flipped = bytearray(record)
+        flipped[-2] ^= 1
+        cases["tampered"] = bytes(flipped)
+        spaced = b'{"v": 1}'
+        cases["not minified"] = tool.sign(tool.transcript(b"L", device, spaced), self.issuer_key) + spaced
+        for name, candidate in cases.items():
+            with self.subTest(name):
+                self.assertEqual(self.rx(OPS["install"], candidate)[0], STATUS["invalid"])
+        self.assertFalse(self.rx(OPS["status"])[1][0] & FLAG["licensed"])
+
+    def test_corrupted_storage_stops_counting_as_licensed(self):
+        self.provision()
+        device = self.device()
+        self.assertEqual(self.rx(OPS["install"], tool.issue('{"v":1}', device, self.issuer, self.issuer_key))[0], 0)
+        self.rx.command("corrupt")
+        status, body = self.rx(OPS["read"])
+        self.assertEqual(status, STATUS["ok"])
+        self.assertEqual(body[0] & FLAG["licensed"], 0)
+        self.assertEqual(tool.describe(body)[3], b"")
+
+    def test_proof_binds_a_fresh_challenge_to_the_device_key(self):
+        self.provision()
+        device = self.device()
+        nonce = bytes(range(32))
+        status, body = self.rx(OPS["prove"], nonce, usb=False, epoch=BONDED)
+        self.assertEqual(status, STATUS["ok"])
+        _, point, proof, _ = tool.describe(body)
+        self.assertEqual(point, device)
+        self.assertTrue(tool.check_proof(device, nonce, proof))
+        self.assertFalse(tool.check_proof(device, bytes(32), proof))
+        self.assertFalse(tool.verify(self.issuer, tool.transcript(b"P", device, nonce), proof))
+
+    def test_sessions_and_owner_rules(self):
+        self.provision()
+        device = self.device()
+        record = tool.issue('{"v":1}', device, self.issuer, self.issuer_key)
+        for op, payload in (("status", b""), ("read", b""), ("install", record), ("prove", bytes(32))):
+            self.assertEqual(self.rx(OPS[op], payload, usb=False, epoch=NOBODY)[0], STATUS["session"])
+        self.assertEqual(self.rx(OPS["install"], record, usb=False, epoch=BONDED)[0], STATUS["ok"])
+        self.assertEqual(self.rx(OPS["remove"], usb=False, epoch=BONDED)[0], STATUS["session"])
+        status, body = self.rx(OPS["remove"], usb=False, epoch=OWNER)
+        self.assertEqual((status, body[0] & FLAG["licensed"]), (STATUS["ok"], 0))
+        self.assertEqual(self.rx(OPS["remove"])[0], STATUS["missing"])
+
+    def test_lengths_storage_failures_and_failed_replies_are_zeroed(self):
+        self.assertEqual(self.rx(OPS["provision"], self.issuer[:64])[0], STATUS["invalid"])
+        self.assertEqual(self.rx(9)[0], STATUS["invalid"])
+        self.rx.command("fail")
+        status, body = self.rx(OPS["status"])
+        self.assertEqual((status, body), (STATUS["storage"], bytes(len(body))))
+
+
+class LicenceTool(unittest.TestCase):
+    def test_minify_and_signature_encoding(self):
+        self.assertEqual(tool.minify('{\n  "a": [1, 2],\n  "b": "x y"\n}'), b'{"a":[1,2],"b":"x y"}')
+        self.assertEqual(tool.minify('{"a":"x\\u007f"}'), b'{"a":"x\\u007f"}')
+        for text in ("[]", "{}", "1", '{"a":"' + "x" * 400 + '"}'):
+            with self.subTest(text[:10]), self.assertRaises(ValueError):
+                tool.minify(text)
+        raw = bytes([0x80] + [1] * 31 + [0] * 31 + [5])
+        self.assertEqual(tool.der_to_raw(tool.raw_to_der(raw)), raw)
+        with self.assertRaises(ValueError):
+            tool.der_to_raw(tool.raw_to_der(bytes(64)))
+
+    def test_request_layout_and_reply_matching(self):
+        frame = tool.request(7, OPS["install"], b"x")
+        self.assertEqual(frame[:16], b"CTG1\x01\x11\x10\x00\x07\x00\x00\x00\x02\x01\x00\x00")
+        reply = ctg1.prefix("licensed") + bytes([7, 0, 0, 0, 2, 1, 0, 0]) + bytes(tool.REPLY)
+        self.assertEqual(tool.parse_reply(reply, 7, 2), (0, bytes(tool.REPLY)))
+        self.assertIsNone(tool.parse_reply(reply, 8, 2))
+        self.assertIsNone(tool.parse_reply(reply[:-1], 7, 2))
+
+
+if __name__ == "__main__":
+    unittest.main()
