@@ -1,6 +1,7 @@
 """Generate deterministic, dependency-free bindings. Run with --check in CI."""
 from pathlib import Path
 import json
+import re
 import sys
 
 root = Path(__file__).resolve().parent
@@ -24,6 +25,8 @@ assert list(spec["licenseOps"].values()) == list(range(len(spec["licenseOps"])))
 assert len(spec["licenseLengths"]) == len(spec["licenseOps"])
 assert all(0 <= low <= high for low, high in spec["licenseLengths"])
 assert spec["licenseLengths"][spec["licenseOps"]["install"]] == [66, 64 + lic["jsonMax"]]
+assert lic["version"] == 1 and len(set(lic["features"])) == len(lic["features"]) > 0
+assert all(re.fullmatch(r"[a-z]{2,8}", name) for name in lic["features"])
 assert list(spec["licenseFlags"].values()) == [1 << i for i in range(len(spec["licenseFlags"]))]
 # Reply body: flags, reserved, JSON length, device key, signature, JSON, padding.
 assert lic["reply"] >= 4 + 65 + 64 + lic["jsonMax"] and lic["reply"] % 4 == 0
@@ -131,7 +134,9 @@ rs.append(f'pub const LICENSE_DOMAIN: &[u8] = b"{lic["domain"]}";')
 sw.extend([f'  static let credentialLengths = {lengths}',
            f'  static let licenseMinLengths = {low}',
            f'  static let licenseMaxLengths = {high}',
-           f'  static let licenseDomain = "{lic["domain"]}"', '}'])
+           f'  static let licenseDomain = "{lic["domain"]}"',
+           f'  static let licenseVersion = {lic["version"]}',
+           '  static let licenseFeatures: Set<String> = [' + ', '.join(f'"{name}"' for name in lic["features"]) + ']', '}'])
 for path,lines in [(firmware/"main/ctg1.h",c),(firmware/"src/ctg1.rs",rs),(root/"CTG1.swift",sw), *tables.items()]:
     data="\n".join(lines)+"\n"
     if "--check" in sys.argv:

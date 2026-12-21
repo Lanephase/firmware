@@ -172,4 +172,6 @@ enum CTG1 {
   static let licenseMinLengths = [0, 0, 66, 32, 0, 65]
   static let licenseMaxLengths = [0, 0, 448, 32, 0, 65]
   static let licenseDomain = "Lanephase-License-v1"
+  static let licenseVersion = 1
+  static let licenseFeatures: Set<String> = ["live", "rec", "lab"]
 }

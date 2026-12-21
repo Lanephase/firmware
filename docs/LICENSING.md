@@ -65,16 +65,68 @@ device key differs.
 ## Issue and install a licence
 
 ```bash
-python3 firmware/scripts/license.py sign --device <point> --json '{"v":1,"tier":"pro","exp":null}'
+python3 firmware/scripts/license.py sign --device <point> --id LP-26-0007 \
+    --features live,rec,lab --to "Example University" --expires 2027-12-31
 python3 firmware/scripts/license.py usb /dev/cu.usbmodemXXXX install --record <hex>
 python3 firmware/scripts/license.py usb /dev/cu.usbmodemXXXX prove
 ```
 
-The tool minifies the JSON, signs it with the fnox key and checks the result
-against `firmware/license-public.pem` before printing it. The firmware does not
-interpret the JSON. Its fields are a contract between the issuer and the app.
-The receiver has no trusted clock, so expiry can only be enforced by the app.
-Keep the object under 384 bytes.
+`sign` builds the object with `iat` set to now, checks it against the schema
+below, minifies it, signs it with the fnox key and checks the result against
+`firmware/license-public.pem` before printing it. `--json` takes a complete
+object instead and is checked the same way. `verify` checks both the signature
+and the schema.
+
+## Licence object, schema 1
+
+The firmware stores the JSON byte for byte and never reads it. The fields are a
+contract between the issuer and the app. Version and feature names live in
+`protocol/ctg1/schema.json` (`license.version`, `license.features`), so
+`scripts/license.py` and the generated `CTG1.swift` use the same list.
+
+```json
+{"v":1,"id":"LP-26-0007","iat":1797811200,"f":["live","rec","lab"],"exp":1830297599,"to":"Example University"}
+```
+
+| Field | Type | Required | Meaning |
+| --- | --- | --- | --- |
+| `v` | integer | yes | Schema version, `1`. The app rejects a licence with any other version. |
+| `id` | string, 1–32 of `A-Z a-z 0-9 . _ -` | yes | Licence number for support, invoicing and a possible revocation list |
+| `iat` | integer, Unix seconds | yes | Time of issue |
+| `exp` | integer, Unix seconds, after `iat` | no | End of validity. Without it the licence does not expire. |
+| `f` | array of distinct strings | yes | Unlocked features, see below |
+| `to` | string, 1–64 printable characters | no | Licensee shown in the app. Name an organisation, never a person: any client with a secured session can read the record. |
+
+The issuing tool rejects unknown fields. The app ignores unknown fields and
+unknown feature names, so a later schema can add both without breaking older
+apps.
+
+| Feature | Unlocks |
+| --- | --- |
+| `live` | Live reception on the map and in the packet list |
+| `rec` | Recording, playback, recording import and export |
+| `lab` | Lab workbench, radio submission, lab certificates, DCC diagnostics (with Lab expert mode on) |
+
+Two combinations are intended: a reception station (`live,rec`) and a lab
+station (`live,rec,lab`).
+
+### What the app does with it
+
+The app treats a licence as valid only while the receiver that holds it is
+connected, and only after all of these checks pass:
+
+1. The record verifies under the issuer key built into the app, for the device
+   point the receiver reports.
+2. The receiver signs a fresh 32-byte challenge with that device key.
+3. `v` is `1`, and `exp`, if present, lies in the future.
+
+A feature is then unlocked if the in-app purchase or the licence grants it.
+Disconnecting removes the licence's features at once and stops a recording that
+depends on them. Every phone paired with a licensed receiver gets its features.
+
+The receiver has no trusted clock, so only the app checks `exp`, against the
+phone's clock. Setting that clock back defeats expiry. Keep the object under
+384 bytes; schema 1 objects stay well below that.
 
 Removing a licence needs USB or the authenticated owner over BLE. Installing
 needs only a secured session, because the signature authorises it.

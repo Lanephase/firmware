@@ -24,7 +24,7 @@
   "licenseOps":{"status":0,"read":1,"install":2,"prove":3,"remove":4,"provision":5},
   "licenseLengths":[[0,0],[0,0],[66,448],[32,32],[0,0],[65,65]],
   "licenseFlags":{"provisioned":1,"device":2,"licensed":4,"secure_boot":8,"flash_encryption":16,"nvs_encryption":32},
-  "license":{"reply":520,"jsonMax":384,"domain":"Lanephase-License-v1"},
+  "license":{"reply":520,"jsonMax":384,"domain":"Lanephase-License-v1","version":1,"features":["live","rec","lab"]},
   "updateOps":{"begin":1,"write":2,"finish":3,"cancel":4},
   "maxChunk":1024,
   "errors":{"ok":0,"no_mem":257,"invalid_state":259,"invalid_size":260,"not_supported":262,"timeout":263,"invalid_crc":265},

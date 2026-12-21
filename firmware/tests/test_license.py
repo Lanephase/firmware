@@ -17,6 +17,8 @@ OPS = ctg1.SCHEMA["licenseOps"]
 STATUS = ctg1.SCHEMA["credentialStatus"]
 FLAG = ctg1.SCHEMA["licenseFlags"]
 OWNER, BONDED, NOBODY = 1, 2, 0
+ISSUED = 1_766_275_200
+LICENCE = '{"v":1,"id":"LP-26-0001","iat":%d,"f":["live"]}' % ISSUED
 
 
 def crypto_flags():
@@ -115,8 +117,9 @@ class SignedLicence(unittest.TestCase):
         self.provision()
         device = self.device()
         self.assertEqual(device, self.device(), "the device key is created once")
-        record = tool.issue('{ "v": 1, "tier": "pro", "name": "Grüße" }', device, self.issuer, self.issuer_key)
-        self.assertEqual(record[64:], '{"v":1,"tier":"pro","name":"Grüße"}'.encode())
+        text = '{ "v": 1, "id": "LP-26-0007", "iat": %d, "f": ["live", "lab"], "to": "Grüße" }' % ISSUED
+        record = tool.issue(text, device, self.issuer, self.issuer_key)
+        self.assertEqual(record[64:], ('{"v":1,"id":"LP-26-0007","iat":%d,"f":["live","lab"],"to":"Grüße"}' % ISSUED).encode())
         status, body = self.rx(OPS["install"], record, usb=False, epoch=BONDED)
         self.assertEqual(status, STATUS["ok"])
         flags, point, signature, data = tool.describe(body)
@@ -137,7 +140,7 @@ class SignedLicence(unittest.TestCase):
             "other issuer": tool.sign(tool.transcript(b"L", device, b'{"v":1}'), self.other_key) + b'{"v":1}',
             "proof label": tool.sign(tool.transcript(b"P", device, b'{"v":1}'), self.issuer_key) + b'{"v":1}',
         }
-        record = tool.issue('{"v":1}', device, self.issuer, self.issuer_key)
+        record = tool.issue(LICENCE, device, self.issuer, self.issuer_key)
         flipped = bytearray(record)
         flipped[-2] ^= 1
         cases["tampered"] = bytes(flipped)
@@ -151,7 +154,7 @@ class SignedLicence(unittest.TestCase):
     def test_corrupted_storage_stops_counting_as_licensed(self):
         self.provision()
         device = self.device()
-        self.assertEqual(self.rx(OPS["install"], tool.issue('{"v":1}', device, self.issuer, self.issuer_key))[0], 0)
+        self.assertEqual(self.rx(OPS["install"], tool.issue(LICENCE, device, self.issuer, self.issuer_key))[0], 0)
         self.rx.command("corrupt")
         status, body = self.rx(OPS["read"])
         self.assertEqual(status, STATUS["ok"])
@@ -173,7 +176,7 @@ class SignedLicence(unittest.TestCase):
     def test_sessions_and_owner_rules(self):
         self.provision()
         device = self.device()
-        record = tool.issue('{"v":1}', device, self.issuer, self.issuer_key)
+        record = tool.issue(LICENCE, device, self.issuer, self.issuer_key)
         for op, payload in (("status", b""), ("read", b""), ("install", record), ("prove", bytes(32))):
             self.assertEqual(self.rx(OPS[op], payload, usb=False, epoch=NOBODY)[0], STATUS["session"])
         self.assertEqual(self.rx(OPS["install"], record, usb=False, epoch=BONDED)[0], STATUS["ok"])
@@ -201,6 +204,44 @@ class LicenceTool(unittest.TestCase):
         self.assertEqual(tool.der_to_raw(tool.raw_to_der(raw)), raw)
         with self.assertRaises(ValueError):
             tool.der_to_raw(tool.raw_to_der(bytes(64)))
+
+    def test_licence_schema(self):
+        good = {"v": 1, "id": "LP-26-0007", "iat": ISSUED, "f": ["live", "rec", "lab"]}
+        self.assertEqual(tool.licence_errors(good), [])
+        self.assertEqual(tool.licence_errors({**good, "exp": ISSUED + 1, "to": "HsH Fak. IV"}), [])
+        self.assertEqual(tool.FEATURES, ("live", "rec", "lab"))
+        broken = {
+            "unknown field": {**good, "tier": "pro"},
+            "version": {**good, "v": 2}, "boolean version": {**good, "v": True},
+            "missing id": {k: v for k, v in good.items() if k != "id"},
+            "id characters": {**good, "id": "LP 26"}, "id length": {**good, "id": "x" * 33},
+            "iat text": {**good, "iat": "2026-12-21"}, "iat milliseconds": {**good, "iat": ISSUED * 1000},
+            "exp before iat": {**good, "exp": ISSUED}, "exp null": {**good, "exp": None},
+            "no features": {**good, "f": []}, "unknown feature": {**good, "f": ["live", "pro"]},
+            "duplicate feature": {**good, "f": ["live", "live"]}, "features text": {**good, "f": "live"},
+            "empty to": {**good, "to": ""}, "control in to": {**good, "to": "a\nb"},
+            "padded to": {**good, "to": " HsH"}, "long to": {**good, "to": "x" * 65},
+        }
+        for name, value in broken.items():
+            with self.subTest(name):
+                self.assertNotEqual(tool.licence_errors(value), [])
+        self.assertNotEqual(tool.licence_errors([good]), [])
+
+    def test_builder_and_signing_refuse_invalid_licences(self):
+        value = tool.build("LP-26-0007", ["live"], to="HsH", expires=ISSUED + 86400, issued=ISSUED)
+        self.assertEqual(value, {"v": 1, "id": "LP-26-0007", "iat": ISSUED, "f": ["live"],
+                                 "exp": ISSUED + 86400, "to": "HsH"})
+        self.assertNotIn("exp", tool.build("LP-1", ["live"]))
+        with tempfile.TemporaryDirectory() as directory:
+            key = p256_key(directory, "issuer.pem")
+            issuer = tool.point_from_pem(subprocess.run(["openssl", "pkey", "-in", str(key), "-pubout"],
+                                                        check=True, capture_output=True).stdout)
+            device = tool.point_from_pem(subprocess.run(["openssl", "pkey", "-in", str(p256_key(directory, "d.pem")),
+                                                         "-pubout"], check=True, capture_output=True).stdout)
+            with self.assertRaisesRegex(ValueError, "unknown feature|f must"):
+                tool.issue('{"v":1,"id":"LP-1","iat":%d,"f":["pro"]}' % ISSUED, device, issuer, key)
+            record = tool.issue('{"anything":1}', device, issuer, key, schema=False)
+            self.assertTrue(tool.check_record(record, device, issuer))
 
     def test_request_layout_and_reply_matching(self):
         frame = tool.request(7, OPS["install"], b"x")
