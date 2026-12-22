@@ -192,6 +192,81 @@ class SignedLicence(unittest.TestCase):
         status, body = self.rx(OPS["status"])
         self.assertEqual((status, body), (STATUS["storage"], bytes(len(body))))
 
+    def issue(self, ledger, **options):
+        options.setdefault("features", ["live", "rec"])
+        with tool.Ledger(ledger) as book:
+            return tool.issue_to(self.rx, self.issuer, book, key_file=self.issuer_key, log=lambda *_: None, **options)
+
+    def events(self, ledger):
+        return [tool.json.loads(line) for line in Path(ledger).read_text().splitlines()]
+
+    def test_issue_provisions_only_when_asked_then_signs_records_installs_and_proves(self):
+        ledger = Path(self.work.name) / "one" / "ledger.jsonl"
+        with self.assertRaisesRegex(tool.IssueError, "--provision"):
+            self.issue(ledger)
+        self.assertEqual(self.events(ledger), [], "nothing is signed for an unprovisioned receiver")
+        value = self.issue(ledger, provision=True, to="Example University", expires=tool.last_day("2030-12-31"))
+        year = tool.datetime.datetime.now(tool.datetime.timezone.utc).year % 100
+        self.assertEqual(value["id"], "LP-%02d-0001" % year)
+        self.assertEqual((value["f"], value["to"], value["exp"]), (["live", "rec"], "Example University", 1924991999))
+        signed, installed = self.events(ledger)
+        device = self.device()
+        self.assertEqual((signed["event"], signed["id"], signed["device"]), ("signed", value["id"], device.hex()))
+        self.assertEqual(signed["licence"], value)
+        self.assertEqual((installed["event"], installed["id"], installed["replaced"]), ("installed", value["id"], None))
+        status, body = self.rx(OPS["read"])
+        _, point, signature, data = tool.describe(body)
+        self.assertEqual((signature + data).hex(), signed["record"])
+        self.assertTrue(tool.check_record(signature + data, point, self.issuer))
+        self.assertEqual(ledger.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(ledger.parent.stat().st_mode & 0o777, 0o700)
+
+    def test_issue_refuses_to_overwrite_unless_told_and_numbers_continue(self):
+        ledger = Path(self.work.name) / "two.jsonl"
+        first = self.issue(ledger, provision=True)
+        with self.assertRaisesRegex(tool.IssueError, "already holds licence %s" % first["id"]):
+            self.issue(ledger)
+        second = self.issue(ledger, replace=True, features=["live", "rec", "lab"])
+        self.assertEqual(int(second["id"][-4:]), int(first["id"][-4:]) + 1)
+        self.assertEqual(self.events(ledger)[-1]["replaced"], first["id"])
+        self.assertEqual([e["event"] for e in self.events(ledger)], ["signed", "installed"] * 2)
+
+    def test_issue_rejects_a_recorded_number_before_signing(self):
+        ledger = Path(self.work.name) / "three.jsonl"
+        self.issue(ledger, provision=True, ident="LP-X-1")
+        with self.assertRaisesRegex(tool.IssueError, "LP-X-1 is already in"):
+            self.issue(ledger, replace=True, ident="LP-X-1")
+        self.assertEqual(len(self.events(ledger)), 2)
+
+    def test_failed_install_keeps_the_signed_record_in_the_ledger(self):
+        ledger = Path(self.work.name) / "four.jsonl"
+        rx = self.rx
+
+        def failing(op, payload):
+            if op == OPS["install"]:
+                rx.command("fail")
+            return rx(op, payload)
+
+        self.rx = failing
+        with self.assertRaisesRegex(tool.IssueError, "install: receiver answered storage.*signed and recorded"):
+            self.issue(ledger, provision=True)
+        self.rx = rx
+        rx.command("fail")
+        self.assertEqual([e["event"] for e in self.events(ledger)], ["signed"])
+        self.assertNotIn("licensed", tool.describe(self.rx(OPS["status"])[1])[0])
+
+    def test_ledger_numbers_per_year_and_refuses_damaged_lines(self):
+        ledger = Path(self.work.name) / "five.jsonl"
+        ledger.write_text('{"event":"signed","id":"LP-26-0009"}\n{"event":"signed","id":"LP-26-12"}\n'
+                          '{"event":"signed","id":"custom"}\n\n')
+        with tool.Ledger(ledger) as book:
+            self.assertEqual(book.next_id(1_767_225_600), "LP-26-0010")  # 2026-01-01
+            self.assertEqual(book.next_id(1_798_761_600), "LP-27-0001")  # 2027-01-01
+        with open(ledger, "a") as f:
+            f.write("not json\n")
+        with self.assertRaisesRegex(tool.IssueError, "line 5 is not a ledger event"):
+            with tool.Ledger(ledger):
+                pass
 
 class LicenceTool(unittest.TestCase):
     def test_minify_and_signature_encoding(self):
