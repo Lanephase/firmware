@@ -37,7 +37,7 @@ MENU_FIELDS = {
     "menu.always_on": "menu_always_on",
     "menu.never": "menu_never", "menu.seconds": "menu_seconds",
     "menu.dim": "menu_dim", "menu.sleep": "menu_sleep",
-    "menu.status": "menu_status", "menu.connected": "menu_connected",
+    "menu.connected": "menu_connected",
     "menu.disconnected": "menu_disconnected", "menu.ready": "menu_ready",
     "menu.waiting": "menu_waiting", "menu.pairing": "menu_pairing",
     "menu.error": "menu_error", "menu.forget": "menu_forget",
@@ -45,15 +45,8 @@ MENU_FIELDS = {
     "menu.confirm_forget": "menu_confirm_forget",
     "menu.confirm_restart": "menu_confirm_restart",
     "menu.confirm_factory_reset": "menu_confirm_factory_reset",
-    "menu.update_ready": "menu_update_ready",
-    "menu.update_receiving": "menu_update_receiving",
-    "menu.update_verifying": "menu_update_verifying",
-    "menu.update_staged": "menu_update_staged",
-    "menu.update_rejected": "menu_update_rejected",
-    "menu.update_interrupted": "menu_update_interrupted",
-    "menu.update_rollback": "menu_update_rollback",
 }
-MENU_ITEMS = "overview radio bluetooth display language system firmware".split()
+MENU_ITEMS = "overview radio display language system".split()
 MENU_FAMILIES = "cam denm mapem spatem ivim other".split()
 MENU_FIELDS.update({f"menu.{key}": f"menu_items[{index}]"
                     for index, key in enumerate(MENU_ITEMS)})
@@ -93,7 +86,7 @@ def check_width(tag, key, text, widths):
         "firmware": (14, 78), "board": (14, 60), "rx": (14, 78),
         "compare": (20, 216), "yes": (20, 196), "no": (20, 196),
         "passcode": (14, 87), "select_device": (16, 125),
-        "reception": (12, 192), "duration": (12, 192), "no_radio": (20, 192),
+        "reception": (12, 192), "duration": (12, 126), "no_radio": (20, 192),
         "heading": (24, 216), "title": (16, 192), "body": (14, 192), "caption": (16, 216),
     }
     menu_limits = {
@@ -102,20 +95,14 @@ def check_width(tag, key, text, widths):
         "menu.always_on": (14, 196),
         "menu.on": (14, 196), "menu.off": (14, 196), "menu.never": (16, 128),
         "menu.seconds": (12, 48), "menu.dim": (14, 130), "menu.sleep": (14, 130),
-        "menu.status": (12, 192), "menu.connected": (16, 192),
+        "menu.connected": (16, 192),
         "menu.disconnected": (16, 192), "menu.ready": (16, 192), "menu.waiting": (16, 192),
         "menu.pairing": (16, 192), "menu.error": (14, 192), "menu.forget": (14, 196),
         "menu.restart": (14, 196), "menu.factory_reset": (14, 196),
         "menu.confirm_forget": (16, 192), "menu.confirm_restart": (16, 192),
-        "menu.confirm_factory_reset": (16, 192), "menu.update_ready": (14, 192),
-        "menu.update_receiving": (14, 192), "menu.update_verifying": (14, 192),
-        "menu.update_staged": (14, 192), "menu.update_rejected": (14, 192),
-        "menu.update_interrupted": (14, 192), "menu.update_rollback": (14, 192),
-        "menu.overview": (14, 196), "menu.radio": (14, 196), "menu.bluetooth": (14, 196),
-        "menu.display": (14, 196), "menu.language": (14, 196), "menu.system": (14, 196),
-        "menu.firmware": (14, 196), "radio.cam": (14, 120), "radio.denm": (14, 120),
-        "radio.mapem": (14, 120), "radio.spatem": (14, 120), "radio.ivim": (14, 120),
-        "radio.other": (14, 120),
+        "menu.confirm_factory_reset": (16, 192),
+        "menu.overview": (16, 196), "menu.radio": (14, 196), "menu.display": (16, 196),
+        "menu.language": (16, 196), "menu.system": (16, 196),
     }
     sizes = [menu_limits.get(key, limits.get(key.split(".")[-1], (20, 216)))]
     # Fixed-width fields on the 172 x 320 LCD. Other labels can shrink or wrap.
@@ -140,7 +127,7 @@ def check_width(tag, key, text, widths):
     if key in compact:
         sizes.append(compact[key])
     if key.startswith("radio."):
-        sizes.append((12, 66))
+        sizes = [(12, 66)]
     if key == "rate":
         sizes = [(14, 110), (20, 192), (16, 152)]
     for size, limit in sizes:

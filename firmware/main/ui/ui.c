@@ -197,7 +197,7 @@ static void draw(lp_ui_screen_t screen, const lp_ui_state_t *state)
     ui.progress = NULL;
     if (ui.menu_open) {
         if (ui.compact) ui_key_menu_draw();
-        else ui_draw_menu(state);
+        else ui_draw_menu();
         return;
     }
     const struct view *view = &ui.copy->views[screen];
@@ -527,37 +527,27 @@ static void refresh(lv_timer_t *timer)
     }
     if (ui.menu_open) {
         if (ui.menu_page == MENU_OVERVIEW) {
-            ui_set_menu_line(0, ui_link_status(&state));
-            if (state.packets_per_second) {
-                snprintf(value, sizeof(value), "%" PRIu32 " %s", state.packets_per_second,
-                         state.packets_per_second > 999999 ? "/s" : ui.copy->rate);
-            } else {
-                snprintf(value, sizeof(value), "%s", ui.copy->no_radio);
-            }
-            ui_set_menu_line(1, value);
+            ui_set_menu_line(MENU_LINE_LINK, ui_link_status(&state));
             const uint32_t elapsed = (now - state.connected_since_ms) / 1000u;
             snprintf(value, sizeof(value), "%02" PRIu32 ":%02" PRIu32 ":%02" PRIu32,
                      elapsed / 3600u, (elapsed / 60u) % 60u, elapsed % 60u);
-            ui_set_menu_line(2, state.pairing.link == LP_LINK_CONNECTED ? value : "--:--:--");
-        } else if (ui.menu_page == MENU_RADIO) {
+            ui_set_menu_line(MENU_LINE_DURATION,
+                             state.pairing.link == LP_LINK_CONNECTED ? value : "--:--:--");
             if (state.packets_per_second) {
                 snprintf(value, sizeof(value), "%" PRIu32 " %s", state.packets_per_second,
                          state.packets_per_second > 999999 ? "/s" : ui.copy->rate);
             } else {
                 snprintf(value, sizeof(value), "%s", ui.copy->no_radio);
             }
-            ui_set_menu_line(0, value);
+            ui_set_menu_line(MENU_LINE_RATE, value);
+        }
+        if (ui.menu_page == MENU_OVERVIEW || ui.menu_page == MENU_RADIO) {
             uint32_t counts[6] = {0};
             lp_settings_counts(counts);
             for (unsigned i = 0; i < 6; ++i) {
                 snprintf(value, sizeof(value), "%" PRIu32, counts[i]);
-                ui_set_menu_line(i + 1, value);
+                ui_set_menu_line(MENU_LINE_COUNTS + i, value);
             }
-        } else if (ui.menu_page == MENU_BLUETOOTH) {
-            ui_set_menu_line(0, ui_link_status(&state));
-        } else if (ui.menu_page == MENU_FIRMWARE) {
-            ui_set_menu_line(0, ui_ota_status(state.ota));
-            ui_set_menu_line(1, ui.version);
         }
     }
 }

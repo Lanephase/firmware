@@ -20,7 +20,7 @@ static void menu_navigate_click(lv_event_t *event)
     if (ui.menu_page == MENU_INDEX) {
         ui.menu_open = false;
     } else if (ui.menu_page == MENU_CONFIRM) {
-        ui.menu_page = ui.confirm_return_page;
+        ui.menu_page = MENU_SYSTEM;
         ui.menu_command = MENU_COMMAND_NONE;
     } else {
         ui.menu_page = MENU_INDEX;
@@ -35,12 +35,10 @@ const char *ui_menu_page_title(enum menu_page page)
         case MENU_INDEX: return ui.copy->menu_title;
         case MENU_OVERVIEW: return ui.copy->menu_items[0];
         case MENU_RADIO: return ui.copy->menu_items[1];
-        case MENU_BLUETOOTH: return ui.copy->menu_items[2];
-        case MENU_DISPLAY: return ui.copy->menu_items[3];
-        case MENU_LANGUAGE: return ui.copy->menu_items[4];
-        case MENU_SYSTEM: return ui.copy->menu_items[5];
-        case MENU_FIRMWARE: return ui.copy->menu_items[6];
-        case MENU_CONFIRM: return ui.copy->menu_items[ui.confirm_return_page == MENU_BLUETOOTH ? 2 : 5];
+        case MENU_DISPLAY: return ui.copy->menu_items[2];
+        case MENU_LANGUAGE: return ui.copy->menu_items[3];
+        case MENU_SYSTEM:
+        case MENU_CONFIRM: return ui.copy->menu_items[4];
     }
     return ui.copy->menu_title;
 }
@@ -83,31 +81,16 @@ static void menu_select(lv_event_t *event)
     ui.drawn = false;
 }
 
-static void menu_select_row(int index, int y, const char *text)
-{
-    ui_menu_button(y, 28, text, 14, menu_select, (void *)(uintptr_t)index);
-}
-
 static void menu_index(void)
 {
-    static const enum menu_page pages[] = {
-        MENU_OVERVIEW, MENU_RADIO, MENU_BLUETOOTH, MENU_DISPLAY,
-        MENU_LANGUAGE, MENU_SYSTEM, MENU_FIRMWARE,
-    };
-    int row = 0;
+    static const enum menu_page pages[] = {MENU_OVERVIEW, MENU_DISPLAY, MENU_LANGUAGE, MENU_SYSTEM};
+    int y = 40;
     for (unsigned i = 0; i < sizeof(pages) / sizeof(pages[0]); ++i) {
         if (pages[i] == MENU_DISPLAY && !lp_ui_has_backlight()) continue;
-        menu_select_row(pages[i], 36 + row * 32, ui.copy->menu_items[i]);
-        ++row;
+        ui_menu_button(y, 48, ui_menu_page_title(pages[i]), 16, menu_select,
+                       (void *)(uintptr_t)pages[i]);
+        y += 55;
     }
-}
-
-static void menu_card(int y, int height, const char *caption, int value_y,
-                      unsigned value_font, lv_obj_t **value)
-{
-    ui_box(12, y, 216, height, 8, SURFACE);
-    ui_label(24, y + 5, 192, 12, MUTED, LV_TEXT_ALIGN_LEFT, caption);
-    *value = ui_label(24, value_y, 192, value_font, TEXT, LV_TEXT_ALIGN_LEFT, "");
 }
 
 const char *ui_link_status(const lp_ui_state_t *state)
@@ -128,46 +111,21 @@ const char *ui_link_status(const lp_ui_state_t *state)
     return ui.copy->menu_disconnected;
 }
 
+/* Link, receive rate and counters by message type on one page. */
 static void menu_overview(void)
 {
-    menu_card(38, 53, ui.copy->menu_status, 59, 16, &ui.menu_line[0]);
-    menu_card(98, 53, ui.copy->reception, 119, 20, &ui.menu_line[1]);
-    menu_card(158, 53, ui.copy->duration, 179, 20, &ui.menu_line[2]);
-}
-
-static void menu_radio(void)
-{
-    ui_box(12, 38, 216, 45, 8, SURFACE);
-    ui_label(24, 43, 110, 12, MUTED, LV_TEXT_ALIGN_LEFT, ui.copy->reception);
-    ui.menu_line[0] = ui_label(24, 60, 192, 20, LIME, LV_TEXT_ALIGN_LEFT, "");
-    uint32_t counts[6] = {0};
-    lp_settings_counts(counts);
-    for (unsigned i = 0; i < 6; ++i) {
-        int y = 88 + (int)i * 28;
-        ui_label(18, y, 120, 14, MUTED, LV_TEXT_ALIGN_LEFT, ui.copy->menu_families[i]);
-        ui.menu_line[i + 1] = ui_label(142, y, 80, 14, TEXT, LV_TEXT_ALIGN_RIGHT, "");
+    ui_box(12, 36, 216, 46, 8, SURFACE);
+    ui.menu_line[MENU_LINE_LINK] = ui_label(22, 41, 196, 16, TEXT, LV_TEXT_ALIGN_LEFT, "");
+    ui_label(22, 62, 126, 12, MUTED, LV_TEXT_ALIGN_LEFT, ui.copy->duration);
+    ui.menu_line[MENU_LINE_DURATION] = ui_label(150, 61, 68, 14, TEXT, LV_TEXT_ALIGN_RIGHT, "");
+    ui_box(12, 88, 216, 46, 8, SURFACE);
+    ui_label(22, 93, 196, 12, MUTED, LV_TEXT_ALIGN_LEFT, ui.copy->reception);
+    ui.menu_line[MENU_LINE_RATE] = ui_label(22, 111, 196, 16, LIME, LV_TEXT_ALIGN_LEFT, "");
+    for (int i = 0; i < 6; ++i) {
+        const int x = 22 + i % 2 * 102, y = 142 + i / 2 * 42;
+        ui_label(x, y, 94, 12, MUTED, LV_TEXT_ALIGN_LEFT, ui.copy->menu_families[i]);
+        ui.menu_line[MENU_LINE_COUNTS + i] = ui_label(x, y + 16, 94, 14, TEXT, LV_TEXT_ALIGN_LEFT, "");
     }
-}
-
-static void menu_forget_click(lv_event_t *event)
-{
-    (void)event;
-    const lp_ui_state_t state = ui_snapshot();
-    if (!ui.menu_open || ui_ota_locks_menu(&state)) return;
-    ui.confirm_return_page = MENU_BLUETOOTH;
-    ui.menu_command = MENU_COMMAND_FORGET_PAIRING;
-    ui.menu_page = MENU_CONFIRM;
-    ui.menu_notice[0] = '\0';
-    ui.drawn = false;
-}
-
-static void menu_bluetooth(const lp_ui_state_t *state)
-{
-    menu_card(42, 72, ui.copy->menu_status, 64, 16, &ui.menu_line[0]);
-    ui_menu_button(130, 48, ui.copy->menu_forget, 14, menu_forget_click, NULL);
-    if (ui.menu_notice[0])
-        ui_label(18, 188, 204, 14, RED, LV_TEXT_ALIGN_LEFT, ui.menu_notice);
-    (void)state;
 }
 
 static void menu_set_display(lv_event_t *event)
@@ -338,7 +296,6 @@ static void menu_system_command(lv_event_t *event)
     const enum menu_command command = (enum menu_command)(uintptr_t)lv_event_get_user_data(event);
     const lp_ui_state_t state = ui_snapshot();
     if (!ui.menu_open || ui_ota_locks_menu(&state) || command == MENU_COMMAND_NONE) return;
-    ui.confirm_return_page = MENU_SYSTEM;
     ui.menu_command = command;
     ui.menu_page = MENU_CONFIRM;
     ui.menu_notice[0] = '\0';
@@ -352,40 +309,19 @@ static void menu_system(void)
     ui_label(94, 43, 124, 14, TEXT, LV_TEXT_ALIGN_RIGHT, ui.version);
     ui_label(22, 68, 60, 14, MUTED, LV_TEXT_ALIGN_LEFT, ui.copy->board);
     ui_label(86, 68, 132, 14, TEXT, LV_TEXT_ALIGN_RIGHT, ui.board.board_name);
-    ui_menu_button(108, 42, ui.copy->menu_restart, 14, menu_system_command,
+    ui_menu_button(104, 42, ui.copy->menu_forget, 14, menu_system_command,
+                (void *)(uintptr_t)MENU_COMMAND_FORGET_PAIRING);
+    ui_menu_button(152, 42, ui.copy->menu_restart, 14, menu_system_command,
                 (void *)(uintptr_t)MENU_COMMAND_RESTART);
-    ui_menu_button(158, 48, ui.copy->menu_factory_reset, 14, menu_system_command,
+    ui_menu_button(200, 42, ui.copy->menu_factory_reset, 14, menu_system_command,
                 (void *)(uintptr_t)MENU_COMMAND_FACTORY_RESET);
-}
-
-const char *ui_ota_status(lp_ui_ota_t ota)
-{
-    switch (ota) {
-        case LP_OTA_IDLE: return ui.copy->menu_update_ready;
-        case LP_OTA_RECEIVING: return ui.copy->menu_update_receiving;
-        case LP_OTA_VERIFYING: return ui.copy->menu_update_verifying;
-        case LP_OTA_STAGED: return ui.copy->menu_update_staged;
-        case LP_OTA_BOOTING: return ui.copy->menu_update_receiving;
-        case LP_OTA_REJECTED: return ui.copy->menu_update_rejected;
-        case LP_OTA_INTERRUPTED: return ui.copy->menu_update_interrupted;
-        case LP_OTA_ROLLBACK: return ui.copy->menu_update_rollback;
-    }
-    return ui.copy->menu_update_ready;
-}
-
-static void menu_firmware(const lp_ui_state_t *state)
-{
-    menu_card(42, 66, ui.copy->menu_status, 66, 14, &ui.menu_line[0]);
-    menu_card(122, 66, ui.copy->firmware, 146, 20, &ui.menu_line[1]);
-    ui_set_menu_line(0, ui_ota_status(state->ota));
-    ui_set_menu_line(1, ui.version);
 }
 
 static void menu_confirm_button(lv_event_t *event)
 {
     const bool confirm = (uintptr_t)lv_event_get_user_data(event) != 0;
     if (!confirm) {
-        ui.menu_page = ui.confirm_return_page;
+        ui.menu_page = MENU_SYSTEM;
         ui.menu_command = MENU_COMMAND_NONE;
         ui.drawn = false;
         return;
@@ -418,14 +354,12 @@ static void menu_confirm(void)
     ui_menu_button(218, 38, ui.copy->menu_cancel, 14, menu_confirm_button, NULL);
 }
 
-void ui_draw_menu(const lp_ui_state_t *state)
+void ui_draw_menu(void)
 {
     menu_header();
     memset(ui.menu_line, 0, sizeof(ui.menu_line));
     if (ui.menu_page == MENU_INDEX) menu_index();
     else if (ui.menu_page == MENU_OVERVIEW) menu_overview();
-    else if (ui.menu_page == MENU_RADIO) menu_radio();
-    else if (ui.menu_page == MENU_BLUETOOTH) menu_bluetooth(state);
     else if (ui.menu_page == MENU_DISPLAY) {
         const lp_settings_t settings = lp_settings_get();
         menu_display(&settings);
@@ -433,9 +367,8 @@ void ui_draw_menu(const lp_ui_state_t *state)
         const lp_settings_t settings = lp_settings_get();
         menu_language(&settings);
     } else if (ui.menu_page == MENU_SYSTEM) menu_system();
-    else if (ui.menu_page == MENU_FIRMWARE) menu_firmware(state);
     else if (ui.menu_page == MENU_CONFIRM) menu_confirm();
-    if (ui.menu_notice[0] && ui.menu_page != MENU_CONFIRM && ui.menu_page != MENU_BLUETOOTH)
+    if (ui.menu_notice[0] && ui.menu_page != MENU_CONFIRM)
         ui_label(18, 248, 204, 12, RED, LV_TEXT_ALIGN_LEFT, ui.menu_notice);
 }
 
@@ -456,7 +389,7 @@ void ui_key_menu_draw(void)
         ui_compact_text(14, 38, 16, TEXT, ui_menu_page_title(MENU_RADIO));
         for (unsigned i = 0; i < 6; ++i) {
             ui_label(10, 55 + i * 31, 66, 12, MUTED, LV_TEXT_ALIGN_LEFT, ui.copy->menu_families[i]);
-            ui.menu_line[i + 1] = ui_label(76, 55 + i * 31, 86, 12, TEXT, LV_TEXT_ALIGN_RIGHT, "");
+            ui.menu_line[MENU_LINE_COUNTS + i] = ui_label(76, 55 + i * 31, 86, 12, TEXT, LV_TEXT_ALIGN_RIGHT, "");
         }
         ui_key_hint(266, "BOOT", ui.copy->actions[LP_ACTION_BACK], LIME);
         return;
