@@ -64,8 +64,27 @@ device key differs.
 
 ## Issue and install a licence
 
+With the receiver on USB, one command does the whole run:
+
 ```bash
-python3 firmware/scripts/license.py sign --device <point> --id LP-26-0007 \
+python3 firmware/scripts/license.py issue /dev/cu.usbmodemXXXX \
+    --features live,rec,lab --to "Example University" --expires 2027-12-31
+```
+
+`issue` reads the device point, takes the next free licence number from the
+ledger (`LP-YY-NNNN`, counted per year of issue; `--id` sets one), signs the
+licence with the fnox key, records it in the ledger, installs it and checks the
+receiver's proof for a fresh challenge. It stops before signing if the receiver
+has no issuer key (add `--provision`, which writes it once and for good) or
+already holds a licence (add `--replace`). If the install or the proof fails,
+the licence stays recorded as signed. It is bound to that receiver alone, so
+install the record from the ledger by hand.
+
+The steps one by one, for a receiver that is not at hand:
+
+```bash
+python3 firmware/scripts/license.py usb /dev/cu.usbmodemXXXX read
+python3 firmware/scripts/license.py sign --device <point> \
     --features live,rec,lab --to "Example University" --expires 2027-12-31
 python3 firmware/scripts/license.py usb /dev/cu.usbmodemXXXX install --record <hex>
 python3 firmware/scripts/license.py usb /dev/cu.usbmodemXXXX prove
@@ -76,6 +95,21 @@ below, minifies it, signs it with the fnox key and checks the result against
 `firmware/license-public.pem` before printing it. `--json` takes a complete
 object instead and is checked the same way. `verify` checks both the signature
 and the schema.
+
+### Ledger
+
+Every licence that `sign` or `issue` produces is appended to
+`~/lanephase-licenses/ledger.jsonl` (`--ledger` or `LANEPHASE_LICENSE_LEDGER`
+choose another file). Each line is one JSON event: `signed` holds the licence
+object, the device point and the record, and `installed` follows once a
+receiver stored the record and proved its device key, naming the licence it
+replaced. The tool locks the file while it works and refuses a licence number
+that is already recorded. `license.py list` prints the licences with their
+state.
+
+The ledger names licensees and stays out of every repository. Back it up with
+the release keys: it is the only list of issued licence numbers and the basis
+for a revocation list.
 
 ## Licence object, schema 1
 

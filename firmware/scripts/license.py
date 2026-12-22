@@ -11,13 +11,18 @@ checking a fresh device proof, "P" || SHA-256(device point) || 32 random bytes.
 
 The issuer's private key stays in fnox as LANEPHASE_LICENSE_P256_PEM. OpenSSL 3
 reads it through a pipe. --key-file exists for tests and throwaway keys.
+
+Every licence this tool signs is appended to a private ledger (JSON Lines, see
+docs/LICENSING.md), which also hands out the next licence number.
 """
 import argparse
 import datetime
+import fcntl
 import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import secrets
 import struct
 import subprocess
@@ -30,6 +35,7 @@ import ctg1
 ROOT = Path(__file__).resolve().parents[1]
 PUBLIC = ROOT / "license-public.pem"
 FNOX_KEY = "LANEPHASE_LICENSE_P256_PEM"
+LEDGER = Path(os.environ.get("LANEPHASE_LICENSE_LEDGER", Path.home() / "lanephase-licenses" / "ledger.jsonl"))
 SPEC = ctg1.SCHEMA["license"]
 DOMAIN = SPEC["domain"].encode()
 JSON_MAX = SPEC["jsonMax"]
@@ -267,19 +273,176 @@ def exchange(port, op, payload=b""):
     raise TimeoutError("No licence reply")
 
 
+class IssueError(Exception):
+    pass
+
+
+class Ledger:
+    """Append-only JSON Lines record of every licence signed, locked while open.
+
+    A "signed" event holds the licence object, the device point and the record; an
+    "installed" event follows once the receiver stored it and proved its device key."""
+
+    def __init__(self, path):
+        self.path = Path(path)
+
+    def __enter__(self):
+        self.path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self.file = os.fdopen(os.open(self.path, os.O_RDWR | os.O_CREAT | os.O_APPEND, 0o600), "r+", encoding="utf-8")
+        fcntl.flock(self.file, fcntl.LOCK_EX)
+        self.file.seek(0)
+        self.events = []
+        for number, line in enumerate(self.file, 1):
+            if not line.strip():
+                continue
+            try:
+                event = json.loads(line)
+                if not isinstance(event, dict) or not isinstance(event.get("id"), str):
+                    raise ValueError
+            except ValueError:
+                self.close()
+                raise IssueError(f"{self.path} line {number} is not a ledger event; fix it before issuing")
+            self.events.append(event)
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+    def close(self):
+        fcntl.flock(self.file, fcntl.LOCK_UN)
+        self.file.close()
+
+    def append(self, event, **fields):
+        entry = {"event": event, "at": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
+                 **fields}
+        self.file.write(json.dumps(entry, ensure_ascii=False, separators=(",", ":")) + "\n")
+        self.file.flush()
+        os.fsync(self.file.fileno())
+        self.events.append(entry)
+
+    def ids(self):
+        return {event["id"] for event in self.events if event.get("event") == "signed"}
+
+    def next_id(self, issued):
+        """LP-YY-NNNN, numbered per year of issue, one above the highest recorded."""
+        prefix = "LP-%02d-" % (datetime.datetime.fromtimestamp(issued, datetime.timezone.utc).year % 100)
+        used = [int(ident[len(prefix):]) for ident in self.ids() if re.fullmatch(re.escape(prefix) + r"\d{4,}", ident)]
+        return prefix + "%04d" % (max(used, default=0) + 1)
+
+    def claim(self, ident):
+        if ident in self.ids():
+            raise IssueError(f"Licence number {ident} is already in {self.path}")
+
+    def licences(self):
+        """Signed licences in order, each with the installed event that followed, if any."""
+        found = {}
+        for event in self.events:
+            if event.get("event") == "signed":
+                found[event["id"]] = [event, None]
+            elif event.get("event") == "installed" and event["id"] in found:
+                found[event["id"]][1] = event
+        return list(found.values())
+
+
+def last_day(text):
+    """Unix time of the last second of a YYYY-MM-DD day in UTC."""
+    day = datetime.date.fromisoformat(text)
+    return int(datetime.datetime.combine(day, datetime.time.max, datetime.timezone.utc).timestamp())
+
+
+def _ok(status, step):
+    if status:
+        raise IssueError(f"{step}: receiver answered {STATUS.get(status, status)}")
+
+
+def issue_to(call, issuer, ledger, features, to=None, expires=None, ident=None, key_file=None,
+             provision=False, replace=False, port=None, log=print):
+    """Read the device point, sign, record, install and check the proof in one pass.
+
+    call(op, payload) sends one licence request and returns (status, body). The
+    licence is recorded as signed before it is installed, so the ledger never misses
+    a licence that exists."""
+    status, body = call(OPS["status"], b"")
+    _ok(status, "status")
+    if "provisioned" not in describe(body)[0]:
+        if not provision:
+            raise IssueError("The receiver has no issuer key. Add --provision to write it; "
+                             "the protocol never replaces it.")
+        status, _ = call(OPS["provision"], issuer)
+        _ok(status, "provision")
+        log("provisioned: issuer key written")
+    status, body = call(OPS["read"], b"")
+    _ok(status, "read")
+    _, device, signature, data = describe(body)
+    previous = None
+    if data:
+        previous = json.loads(data).get("id", "?") if check_record(signature + data, device, issuer) else "invalid"
+        if not replace:
+            raise IssueError(f"The receiver already holds licence {previous}. Add --replace to overwrite it.")
+    issued = int(time.time())
+    ident = ident or ledger.next_id(issued)
+    ledger.claim(ident)
+    value = build(ident, list(features), to, expires, issued)
+    try:
+        record = issue(json.dumps(value), device, issuer, key_file)
+    except ValueError as error:
+        raise IssueError(str(error)) from None
+    ledger.append("signed", id=ident, licence=value, device=device.hex(), record=record.hex())
+    try:
+        status, body = call(OPS["install"], record)
+        _ok(status, "install")
+        _, point, signature, data = describe(body)
+        if point != device or signature + data != record:
+            raise IssueError("install: the receiver did not store the record it was sent")
+        nonce = secrets.token_bytes(32)
+        status, body = call(OPS["prove"], nonce)
+        _ok(status, "prove")
+        _, point, signature, _ = describe(body)
+        if point != device or not check_proof(device, nonce, signature):
+            raise IssueError("prove: the receiver did not prove the device key")
+    except (IssueError, OSError) as error:
+        raise IssueError(f"{error}. {ident} is signed and recorded in {ledger.path} but not confirmed on the "
+                         "receiver; install it with 'usb PORT install --record' from the ledger.") from None
+    ledger.append("installed", id=ident, device=device.hex(), port=port, replaced=previous)
+    return value
+
+
+def show(entries):
+    for signed, installed in entries:
+        value = signed["licence"]
+        until = (datetime.datetime.fromtimestamp(value["exp"], datetime.timezone.utc).date().isoformat()
+                 if "exp" in value else "no expiry")
+        state = "installed" if installed else "signed"
+        print(f"{value['id']:<14} {state:<9} {','.join(value['f']):<13} {until:<10}  "
+              f"device {signed['device'][2:14]}  {value.get('to', '')}".rstrip())
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--public", type=Path, default=PUBLIC, help="issuer public key (PEM)")
     commands = parser.add_subparsers(dest="command", required=True)
     s = commands.add_parser("sign", help="issue a licence for one device point")
     s.add_argument("--device", required=True, help="device point from 'usb PORT read' (hex)")
-    body = s.add_mutually_exclusive_group(required=True)
+    body = s.add_mutually_exclusive_group()
     body.add_argument("--json", help="complete licence object, or @file")
-    body.add_argument("--id", help="licence number; builds the object from the options below")
-    s.add_argument("--features", help="comma-separated, from " + ", ".join(FEATURES))
-    s.add_argument("--to", help="licensee shown in the app (organisation, not a person)")
-    s.add_argument("--expires", help="last valid day, YYYY-MM-DD (UTC); omit for no expiry")
-    s.add_argument("--key-file", type=Path, help="private PEM instead of fnox (tests only)")
+    body.add_argument("--id", help="licence number; default: the next free LP-YY-NNNN in the ledger")
+
+    def licence_options(p):
+        p.add_argument("--features", help="comma-separated, from " + ", ".join(FEATURES))
+        p.add_argument("--to", help="licensee shown in the app (organisation, not a person)")
+        p.add_argument("--expires", help="last valid day, YYYY-MM-DD (UTC); omit for no expiry")
+        p.add_argument("--key-file", type=Path, help="private PEM instead of fnox (tests only)")
+        p.add_argument("--ledger", type=Path, default=LEDGER, help=f"ledger file (default {LEDGER})")
+
+    licence_options(s)
+    i = commands.add_parser("issue", help="read, sign, record, install and prove over USB in one step")
+    i.add_argument("port")
+    i.add_argument("--id", help="licence number; default: the next free LP-YY-NNNN in the ledger")
+    licence_options(i)
+    i.add_argument("--provision", action="store_true", help="write the issuer key first if the receiver has none")
+    i.add_argument("--replace", action="store_true", help="overwrite a licence the receiver already holds")
+    ls = commands.add_parser("list", help="show the licences in the ledger")
+    ls.add_argument("--ledger", type=Path, default=LEDGER)
     v = commands.add_parser("verify", help="check a licence record")
     v.add_argument("--device", required=True)
     v.add_argument("--record", required=True)
@@ -290,25 +453,51 @@ def main():
     args = parser.parse_args()
 
     issuer = point_from_pem(args.public.read_bytes()) if args.public.exists() else None
+    if args.command == "list":
+        try:
+            with Ledger(args.ledger) as ledger:
+                show(ledger.licences())
+        except IssueError as error:
+            sys.exit(str(error))
+        return
     if issuer is None and (args.command != "usb" or args.op in ("provision", "read", "install")):
         sys.exit(f"Missing issuer public key {args.public}")
-    if args.command == "sign":
+    expires = last_day(args.expires) if getattr(args, "expires", None) else None
+    if args.command == "issue":
+        if not args.features:
+            sys.exit("issue needs --features")
+        import serial
+        try:
+            with Ledger(args.ledger) as ledger, \
+                    serial.Serial(args.port, 460800, timeout=0.1, write_timeout=5) as port:
+                value = issue_to(lambda op, payload: exchange(port, op, payload), issuer, ledger,
+                                 args.features.split(","), args.to, expires, args.id, args.key_file,
+                                 args.provision, args.replace, args.port)
+        except (IssueError, TimeoutError) as error:
+            sys.exit(str(error))
+        print("installed:", json.dumps(value, ensure_ascii=False, separators=(",", ":")))
+        print("proof: valid")
+    elif args.command == "sign":
         if args.json is not None:
             if args.features or args.to or args.expires:
                 sys.exit("--features, --to and --expires build a licence; do not combine them with --json")
             text = Path(args.json[1:]).read_text() if args.json.startswith("@") else args.json
-        else:
-            if not args.features:
-                sys.exit("--id needs --features")
-            expires = None
-            if args.expires:
-                day = datetime.date.fromisoformat(args.expires)
-                expires = int(datetime.datetime.combine(day, datetime.time.max, datetime.timezone.utc).timestamp())
-            text = json.dumps(build(args.id, args.features.split(","), args.to, expires))
+        elif not args.features:
+            sys.exit("sign needs --features or --json")
+        device = bytes.fromhex(args.device)
         try:
-            print(issue(text, bytes.fromhex(args.device), issuer, args.key_file).hex())
-        except ValueError as error:
+            with Ledger(args.ledger) as ledger:
+                if args.json is None:
+                    issued = int(time.time())
+                    text = json.dumps(build(args.id or ledger.next_id(issued), args.features.split(","), args.to,
+                                            expires, issued))
+                value = json.loads(minify(text))
+                ledger.claim(value.get("id"))
+                record = issue(text, device, issuer, args.key_file)
+                ledger.append("signed", id=value["id"], licence=value, device=device.hex(), record=record.hex())
+        except (IssueError, ValueError) as error:
             sys.exit(str(error))
+        print(record.hex())
     elif args.command == "verify":
         ok = check_record(bytes.fromhex(args.record), bytes.fromhex(args.device), issuer)
         if ok:
