@@ -228,7 +228,9 @@ static void draw(lp_ui_screen_t screen, const lp_ui_state_t *state)
         ui_menu_button(212, 52, ui.copy->yes, 20, compare_click, (void *)(uintptr_t)(reply | 1u));
         return;
     }
-    ui_label(12, screen == LP_SCREEN_PAIRING ? 34 : 43, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, view->heading);
+    // The opaque QR code starts at 55, right below this one-line heading.
+    if (screen == LP_SCREEN_PAIRING) ui_label(12, 31, 216, 20, TEXT, LV_TEXT_ALIGN_LEFT, view->heading);
+    else ui_label(12, 43, 216, 24, TEXT, LV_TEXT_ALIGN_LEFT, view->heading);
     if (view->caption) ui_label(12, 81, 216, 16, view->color, LV_TEXT_ALIGN_LEFT, view->caption);
     if (view->title) {
         ui_box(12, 111, 216, 82, 9, SURFACE);
@@ -243,7 +245,7 @@ static void draw(lp_ui_screen_t screen, const lp_ui_state_t *state)
                 ui_label(12, 72, 125, 16, MUTED, LV_TEXT_ALIGN_LEFT, ui.copy->select_device);
             }
             if (state->pairing.numeric) {
-                ui.line[2] = ui_label(12, 201, 216, 16, MUTED, LV_TEXT_ALIGN_CENTER, "");
+                ui.line[2] = ui_label(12, 202, 216, 16, MUTED, LV_TEXT_ALIGN_CENTER, "");
                 break;
             }
             ui_label(141, 68, 87, 14, MUTED, LV_TEXT_ALIGN_RIGHT, ui.copy->passcode);

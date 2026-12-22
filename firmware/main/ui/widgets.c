@@ -122,7 +122,7 @@ bool ui_qr_code(uint32_t passkey, bool numeric)
         lv_obj_set_pos(qr, ui.x_offset + (172 - (int)side) / 2, ui.y_offset + 81);
         return true;
     }
-    lv_obj_set_pos(qr, ui.x_offset + (numeric ? ui_unit(120) - (int)side / 2 : ui_unit(12) - QR_MARGIN * module), ui.y_offset + ui_unit(numeric ? 54 : 60));
+    lv_obj_set_pos(qr, ui.x_offset + (numeric ? ui_unit(120) - (int)side / 2 : ui_unit(12) - QR_MARGIN * module), ui.y_offset + ui_unit(numeric ? 55 : 60));
     return true;
 }
 
