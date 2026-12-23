@@ -44,8 +44,9 @@ disconnect invalidates the prompt.
 
 Before local enrollment the receiver asks for a language. Automatic mode
 follows the connected app, a manual choice overrides it. The header menu
-offers overview, radio activity, Bluetooth, display, language, system and
-firmware. The app's **Receiver Settings** edit the same stored record. A
+has four entries. Overview shows the link, receive rate and message counters.
+Display and Language hold the preferences. System shows the version and board,
+and can forget the pairing, restart or reset the receiver. The app's **Receiver Settings** edit the same stored record. A
 changed preference is confirmed only after it is saved.
 
 In Display, Always On disables both idle timers at the selected brightness.

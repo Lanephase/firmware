@@ -19,9 +19,12 @@ enum {
 enum key_item { KEY_INFO, KEY_RADIO, KEY_LEVEL, KEY_LANGUAGE, KEY_EXIT, KEY_COUNT };
 
 enum menu_page {
-    MENU_INDEX, MENU_OVERVIEW, MENU_RADIO, MENU_BLUETOOTH, MENU_DISPLAY,
-    MENU_LANGUAGE, MENU_SYSTEM, MENU_FIRMWARE, MENU_CONFIRM,
+    MENU_INDEX, MENU_OVERVIEW, MENU_DISPLAY, MENU_LANGUAGE, MENU_SYSTEM, MENU_CONFIRM,
+    MENU_RADIO, // Key menu only; the touch overview includes the counters.
 };
+
+/* Live labels of the overview and radio pages. Language reuses the first one. */
+enum { MENU_LINE_LINK, MENU_LINE_DURATION, MENU_LINE_RATE, MENU_LINE_COUNTS };
 
 enum menu_command { MENU_COMMAND_NONE, MENU_COMMAND_RESTART = 1,
                     MENU_COMMAND_FORGET_PAIRING = 2, MENU_COMMAND_FACTORY_RESET = 3 };
@@ -38,14 +41,11 @@ struct translation {
     const char *menu_title, *menu_confirm, *menu_cancel;
     const char *menu_sync, *menu_on, *menu_off, *menu_never, *menu_seconds;
     const char *menu_brightness, *menu_dim, *menu_sleep, *menu_always_on;
-    const char *menu_status, *menu_connected, *menu_disconnected, *menu_ready, *menu_waiting;
+    const char *menu_connected, *menu_disconnected, *menu_ready, *menu_waiting;
     const char *menu_pairing, *menu_error, *menu_forget, *menu_restart, *menu_factory_reset;
     const char *menu_confirm_forget, *menu_confirm_restart, *menu_confirm_factory_reset;
-    const char *menu_update_ready, *menu_update_receiving;
-    const char *menu_update_verifying, *menu_update_staged, *menu_update_rejected;
-    const char *menu_update_interrupted, *menu_update_rollback;
     const char *menu_families[6];
-    const char *menu_items[7];
+    const char *menu_items[5];
     const char *actions[LP_ACTION_RESTART + 1];
     struct view views[LP_SCREEN_LANGUAGE + 1];
 };
@@ -56,7 +56,7 @@ struct ui_context {
     bool compact;
     lv_obj_t *roller, *language_prompt;
     lv_obj_t *screen, *line[3], *progress;
-    lv_obj_t *menu_line[8];
+    lv_obj_t *menu_line[MENU_LINE_COUNTS + 6];
     lv_draw_buf_t *qr_buffer;
     uint32_t qr_deadline, comparison_token;
     lv_image_dsc_t logo;
@@ -64,7 +64,7 @@ struct ui_context {
     bool menu_open;
     unsigned key_item;
     uint8_t key_level;
-    enum menu_page menu_page, confirm_return_page;
+    enum menu_page menu_page;
     enum menu_command menu_command;
     unsigned menu_language_index;
     char menu_notice[48];
@@ -109,8 +109,7 @@ bool ui_save_settings(lp_settings_t settings);
 const char *ui_link_status(const lp_ui_state_t *state);
 void ui_set_menu_line(size_t index, const char *value);
 bool ui_save_language(lp_language_t id);
-const char *ui_ota_status(lp_ui_ota_t ota);
-void ui_draw_menu(const lp_ui_state_t *state);
+void ui_draw_menu(void);
 void ui_key_menu_draw(void);
 void ui_key_menu_press(lp_ui_press_t press);
 
