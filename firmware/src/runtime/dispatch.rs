@@ -37,7 +37,7 @@ pub(super) async fn input(usb: bool) {
                 Request::Transmit { id, flags, packet } => {
                     let expires_us =
                         bounded_tx_deadline_us(expires.unwrap_or(0), packet, config::LAB_DCC);
-                    if unsafe { lp_update_pending() } {
+                    if RECOVERY.load(Ordering::Acquire) || unsafe { lp_update_pending() } {
                         origin.reject(&mut out, id, wire::INVALID_STATE, packet.len() as u16);
                     } else if unsafe { esp_timer_get_time() } >= expires_us {
                         origin.reject(&mut out, id, wire::TIMEOUT, packet.len() as u16);
@@ -120,7 +120,12 @@ pub(super) async fn input(usb: bool) {
                             license: lp_license_provisioned(),
                         }
                     };
-                    if let Ok(n) = wire::encode_capabilities(&mut out, id, facts) {
+                    if let Ok(n) = wire::encode_radio_capabilities(
+                        &mut out,
+                        id,
+                        facts,
+                        !RECOVERY.load(Ordering::Acquire),
+                    ) {
                         origin.reply(&out[..n]);
                     }
                 }

@@ -39,10 +39,22 @@ pub(super) fn rate_per_second(current: u32, previous: u32, sample_ms: u32) -> u3
 pub(super) async fn statistics() {
     let mut out = [0; 128];
     let mut previous = PlatformStats::default();
+    let mut fault_delay = 0u8;
     let mut previous_wifi = 0u32;
     let mut previous_capture = 0u32;
     loop {
         STATS_TICK.wait().await;
+        if fault_delay == 0 {
+            let mut words = [0u32; 8];
+            // SAFETY: the C function writes eight words synchronously.
+            if unsafe { lp_platform_fault(words.as_mut_ptr()) } {
+                if let Ok(n) = wire::encode_boot_fault(&mut out, words) {
+                    let _ = emit(&out[..n], true, false);
+                }
+            }
+            fault_delay = 5;
+        }
+        fault_delay -= 1;
         unsafe { lp_platform_update_expire() };
         let mut platform = PlatformStats::default();
         unsafe { lp_platform_stats(&mut platform) };

@@ -26,7 +26,7 @@ pub(super) unsafe extern "C" fn lp_rs_capture(
     kind: u8,
     state: u8,
 ) {
-    if data.is_null() || state != 0 || kind == 3 {
+    if RECOVERY.load(Ordering::Acquire) || data.is_null() || state != 0 || kind == 3 {
         return;
     }
     if len > MAX_PACKET {

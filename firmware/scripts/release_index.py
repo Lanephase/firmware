@@ -25,8 +25,11 @@ def catalog():
                  for tag, data in ui_catalog.read_catalog(ui_catalog.UI / "locales")]
     for board in boards:
         png = (ROOT / "artwork" / (board["id"] + ".png")).read_bytes()
-        if not png.startswith(b"\x89PNG\r\n\x1a\n") or len(png) > 160000:
+        if not png.startswith(b"\x89PNG\r\n\x1a\n") or not 33 <= len(png) <= 160000 or png[12:16] != b"IHDR":
             raise ValueError("Invalid board illustration")
+        width, height = struct.unpack_from(">II", png, 16)
+        if not (1 <= width <= 1024 and 1 <= height <= 1024 and width * height <= 524288):
+            raise ValueError("Board illustration exceeds the app's pixel budget")
         if board.get("display"):
             board["contract"]["controls"]["languages"] = languages
         board["png"] = base64.b64encode(png).decode()
