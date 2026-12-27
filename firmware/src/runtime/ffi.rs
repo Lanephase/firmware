@@ -3,6 +3,7 @@
 use core::sync::atomic::AtomicU32;
 
 unsafe extern "C" {
+    pub(super) fn lp_platform_fault(words: *mut u32) -> bool;
     pub(super) fn lp_platform_start() -> i32;
     pub(super) fn lp_platform_wait();
     pub(super) fn lp_platform_wake();

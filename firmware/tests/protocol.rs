@@ -820,3 +820,34 @@ fn license_reply_has_a_fixed_body() {
     assert_eq!(&raw[16..16 + ctg1::LICENSE_REPLY], &body[..]);
     assert!(encode_license(&mut out[..n - 1], 9, 1, 0, &body).is_err());
 }
+
+#[test]
+fn recovery_disables_radio_but_retains_authenticated_update() {
+    let facts = Discovery {
+        profile: ctg1::PROFILE_SIGNED_OPEN,
+        slot: ctg1::SLOT_4,
+        authenticated: true,
+        busy: false,
+        certificates: false,
+        display: true,
+        license: false,
+    };
+    let mut out = [0; 64];
+    let n = encode_radio_capabilities(&mut out, 1, facts, false).unwrap();
+    let raw = decode(&out[..n]);
+    let mask = u32::from_le_bytes(raw[20..24].try_into().unwrap());
+    assert_eq!(
+        mask & (ctg1::FEATURE_CAPTURE
+            | ctg1::FEATURE_LAB
+            | ctg1::FEATURE_TX_REPORT
+            | ctg1::FEATURE_MAC_ACK),
+        0
+    );
+    assert_ne!(mask & ctg1::FEATURE_OTA, 0);
+    let words = [1, 12, 257, 4096, 1024, 512, 0, 2];
+    let n = encode_boot_fault(&mut out, words).unwrap();
+    let mut expected = b"CTG1\x01\x13\x28\x00".to_vec();
+    expected.extend(words.into_iter().flat_map(u32::to_le_bytes));
+    assert_eq!(out[..n], frame(expected));
+    assert!(encode_boot_fault(&mut out[..12], words).is_err());
+}

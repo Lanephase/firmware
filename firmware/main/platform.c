@@ -17,7 +17,10 @@
 #include <stdatomic.h>
 #include "driver/gpio.h"
 #include "esp_ota_ops.h"
-#include "esp_rom_sys.h"
+#include "boot_fault.h"
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
+#include <stdio.h>
 #include "esp_system.h"
 #include "esp_check.h"
 #include "esp_event.h"
@@ -143,6 +146,36 @@ void lp_platform_update_expire(void) { lp_update_expire(); }
 
 void lp_platform_ui_packets(uint32_t pps) { lp_settings_rate(pps); lp_ui_packets(pps); }
 
+// Only accessed during startup, from the single executor, or on fatal abort.
+static RTC_NOINIT_ATTR volatile lp_retained_t retained;
+static uint32_t startup_step;
+static bool recovery;
+
+static void remember_fault(esp_err_t err) {
+    multi_heap_info_t heap;
+    heap_caps_get_info(&heap, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+    lp_fault_write(&retained, (lp_fault_t){ .step = startup_step, .error = (uint32_t)err,
+        .free_bytes = heap.total_free_bytes, .largest = heap.largest_free_block,
+        .minimum = heap.minimum_free_bytes });
+    fprintf(stderr, "Lanephase boot step %u failed: 0x%x, internal %u/%u/%u\n",
+            (unsigned)startup_step, (unsigned)err, (unsigned)heap.total_free_bytes,
+            (unsigned)heap.largest_free_block, (unsigned)heap.minimum_free_bytes);
+}
+
+_Noreturn void lp_platform_panic(uint32_t line, const char *message) {
+    // Panic may originate inside the allocator. Do not query heap or take a lock.
+    lp_fault_write(&retained, (lp_fault_t){.step = 255, .line = line});
+    esp_system_abort(message);
+}
+
+bool lp_platform_fault(uint32_t *words) {
+    if (!lp_fault_valid(&retained)) return false;
+    lp_fault_t fault = retained.fault;
+    words[0] = recovery ? 1 : 0;
+    memcpy(words + 1, &fault, sizeof(fault));
+    return true;
+}
+
 static bool ota_pending_verification(void) {
     esp_ota_img_states_t state;
     return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
@@ -156,9 +189,11 @@ static void reject_pending_ota(void) {
 }
 
 static esp_err_t start_drivers(void) {
+    startup_step = 4;
     ESP_RETURN_ON_ERROR(lp_usb_install(), TAG, "USB");
 #if CONFIG_LP_LED_ENABLED
     const gpio_config_t led = { .pin_bit_mask = 1ULL << CONFIG_LP_LED_GPIO, .mode = GPIO_MODE_OUTPUT };
+    startup_step = 5;
     ESP_RETURN_ON_ERROR(gpio_config(&led), TAG, "LED");
     led_off(NULL);
     const esp_timer_create_args_t timer = { .callback = led_off, .name = "lp-led" };
@@ -166,26 +201,34 @@ static esp_err_t start_drivers(void) {
 #endif
 #if CONFIG_LP_ANTENNA_SWITCH
     const gpio_config_t antenna = { .pin_bit_mask = 1ULL << CONFIG_LP_ANTENNA_SWITCH_GPIO, .mode = GPIO_MODE_OUTPUT };
+    startup_step = 6;
     ESP_RETURN_ON_ERROR(gpio_config(&antenna), TAG, "antenna");
     ESP_RETURN_ON_ERROR(gpio_set_level(CONFIG_LP_ANTENNA_SWITCH_GPIO, CONFIG_LP_ANTENNA_EXTERNAL ? 1 : 0), TAG, "antenna");
 #endif
     const esp_timer_create_args_t stats = { .callback = statistics_tick, .name = "lp-stats" };
+    startup_step = 7;
     ESP_RETURN_ON_ERROR(esp_timer_create(&stats, &stats_timer), TAG, "stats timer");
+    startup_step = 8;
     ESP_RETURN_ON_ERROR(lp_usb_start(), TAG, "USB tasks");
+    startup_step = 9;
     ESP_RETURN_ON_ERROR(lp_radio_init(), TAG, "radio worker");
+    startup_step = 10;
     ESP_RETURN_ON_ERROR(lp_ble_init(ble_rx), TAG, "BLE");
+    startup_step = 11;
     ESP_RETURN_ON_ERROR(esp_timer_start_periodic(stats_timer, 1000000), TAG, "stats start");
+    startup_step = 12;
     ESP_RETURN_ON_ERROR(lp_radio_start(), TAG, "Wi-Fi");
 #if CONFIG_LP_CCA_PROBE
+    startup_step = 13;
     ESP_RETURN_ON_ERROR(lp_cca_start(), TAG, "CCA probe");
 #endif
     if (ota_pending_verification()) {
+        startup_step = 14;
         const int64_t deadline = esp_timer_get_time() + 5000000;
         while (!lp_ble_host_ready() && esp_timer_get_time() < deadline) {
             vTaskDelay(pdMS_TO_TICKS(20));
         }
         if (!lp_ble_host_ready() || esp_ota_mark_app_valid_cancel_rollback() != ESP_OK) {
-            reject_pending_ota();
             return ESP_FAIL;
         }
         lp_ui_confirm_ota();
@@ -194,24 +237,39 @@ static esp_err_t start_drivers(void) {
 }
 int32_t lp_platform_start(void) {
     esp_err_t err = start_drivers();
-    if (err != ESP_OK) {
-        esp_rom_printf("Lanephase startup failed: 0x%x, internal heap: %u bytes free\n",
-                       (unsigned)err, (unsigned)esp_get_free_internal_heap_size());
+    if (err == ESP_OK) return ESP_OK;
+    remember_fault(err);
+    reject_pending_ota();
+    lp_ui_pairing_changed((lp_ui_pairing_t){ .link = LP_LINK_ERROR });
+    // Only poll the executor when both transports and the timer have started.
+    // Earlier failures require USB ROM recovery. Never erase owner storage.
+    if (startup_step < 12) {
+        for (;;) vTaskDelay(portMAX_DELAY);
     }
+    recovery = true;
     return err;
 }
 
 void app_main(void) {
     executor_task = xTaskGetCurrentTaskHandle();
     esp_log_level_set("*", ESP_LOG_NONE);
-    ESP_ERROR_CHECK(esp_event_loop_create_default());
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_OK && !lp_settings_init()) err = ESP_FAIL;
+    if (esp_reset_reason() == ESP_RST_POWERON) retained.valid = 0;
+    startup_step = 1;
+    esp_err_t err = esp_event_loop_create_default();
+    if (err == ESP_OK) {
+        startup_step = 2;
+        err = nvs_flash_init();
+    }
+    if (err == ESP_OK) {
+        startup_step = 3;
+        if (!lp_settings_init()) err = ESP_FAIL;
+    }
     lp_ui_start();
     if (err != ESP_OK) {
         lp_ui_pairing_changed((lp_ui_pairing_t){ .link = LP_LINK_ERROR });
+        remember_fault(err);
         reject_pending_ota();
-        esp_rom_printf("Lanephase recovery: NVS init failed (%d); storage preserved.\n", (int)err);
+        executor_task = NULL;
         return;
     }
     lp_ui_check_ota();

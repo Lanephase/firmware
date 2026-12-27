@@ -37,6 +37,13 @@ def tx_request(request_id: int, packet: bytes, *, compact: bool = False) -> byte
 
 def print_statistics(record: bytes) -> None:
     """Print one statistics frame given as a decoded record (frame and CRC)."""
+    if len(record) == ctg1.HEADERS["boot_fault"] + ctg1.CRC.size:
+        frame = ctg1.unseal(record)
+        if frame and ctg1.is_type(frame, "boot_fault"):
+            recovery, step, error, free, largest, minimum, line, count = struct.unpack_from("<8I", frame, 8)
+            print(f"boot_fault recovery={recovery} step={step} error=0x{error:08x} "
+                  f"free={free} largest={largest} minimum={minimum} line={line} count={count}")
+        return
     size = ctg1.HEADERS["statistics"]
     if len(record) != size + ctg1.CRC.size:
         return

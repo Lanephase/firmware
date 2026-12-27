@@ -44,6 +44,8 @@ enum CTG1 {
   static let licenseHeader: UInt16 = 16
   static let licensed: UInt8 = 18
   static let licensedHeader: UInt16 = 16
+  static let bootFault: UInt8 = 19
+  static let bootFaultHeader: UInt16 = 40
   static let dccSample: UInt8 = 64
   static let dccSampleHeader: UInt16 = 16
   static let ccaProbe: UInt8 = 65

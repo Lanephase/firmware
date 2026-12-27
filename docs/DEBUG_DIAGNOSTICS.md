@@ -73,3 +73,22 @@ reads frame types and header lengths from `protocol/ctg1/schema.json`.
 | `update_usb.py`, `update_ble.py` | Stage a signed application, see [PRODUCTION.md](../firmware/PRODUCTION.md). |
 | `dcc_sample_bridge.py` | Forwards external busy-time samples to a Lab receiver, see [LAB.md](../firmware/LAB.md). |
 | `cca_probe.py` | Decodes and fits CCA diagnostics, see [CCA.md](../firmware/CCA.md). |
+
+## Boot fault record
+
+CTG1 type 19 is optional, 40 bytes before CRC. After a fault the statistics task
+repeats this record every five ticks over USB and BLE. Eight little-endian u32
+fields follow the prefix: recovery active (0/1), step, ESP error, free internal
+8-bit RAM, largest block, minimum free RAM, Rust source line, saturating count.
+The last fault is retained across warm resets when RTC memory survives. Power-on
+clears it. A checksum and a commit marker reject partial records. No NVS writes,
+panic strings, stack data or credentials are sent. Panic records omit heap metrics.
+
+Steps 1–3 are event loop, NVS and settings. Steps 4–11 are USB install, LED,
+antenna, statistics timer, USB tasks, radio worker, BLE, timer start. Steps 12–14
+are Wi-Fi, CCA and OTA confirmation. Step 255 indicates a Rust panic.
+
+Pending OTA failure requests rollback before recovery. With healthy control
+transports, late startup failures keep the executor alive for signed updates and
+reject radio traffic. Earlier failures require ROM/USB service. A historical
+report (recovery=0) does not imply the running image is faulty.

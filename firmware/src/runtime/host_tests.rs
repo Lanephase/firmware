@@ -20,6 +20,10 @@ extern "C" fn exit(_: u32) {}
 extern "C" fn led() {}
 #[export_name = "lp_platform_update_expire"]
 extern "C" fn expire() {}
+#[export_name = "lp_platform_fault"]
+extern "C" fn fault(_: *mut u32) -> bool {
+    false
+}
 #[export_name = "lp_platform_stats"]
 unsafe extern "C" fn stats(out: *mut PlatformStats) {
     unsafe {

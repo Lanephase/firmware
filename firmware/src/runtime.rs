@@ -23,6 +23,8 @@ use embassy_sync::{
 };
 use static_cell::StaticCell;
 
+static RECOVERY: core::sync::atomic::AtomicBool = core::sync::atomic::AtomicBool::new(false);
+
 mod callbacks;
 mod dcc_telemetry;
 mod dispatch;
@@ -47,11 +49,8 @@ extern "C" fn lp_rs_run() -> ! {
     spawner.spawn(input(false)).unwrap();
     spawner.spawn(statistics()).unwrap();
     spawner.spawn(transmit()).unwrap();
-    assert_eq!(
-        unsafe { lp_platform_start() },
-        0,
-        "platform initialization failed"
-    );
+    // SAFETY: startup returns only with transports initialized.
+    RECOVERY.store(unsafe { lp_platform_start() } != 0, Ordering::Release);
     loop {
         // Only this task polls this executor, never recursively. A counting
         // notification retains wakes between poll() and the blocking wait.

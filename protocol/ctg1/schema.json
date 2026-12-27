@@ -13,7 +13,7 @@
     "identity": [9,12], "identified": [10,48], "credential": [11,16], "credentials": [12,16],
     "discover": [13,12], "capabilities": [14,40],
     "dcc_request": [15,16], "dcc_snapshot": [16,92], "license": [17,16], "licensed": [18,16],
-    "dcc_sample": [64,16], "cca_probe": [65,40]
+    "boot_fault": [19,40], "dcc_sample": [64,16], "cca_probe": [65,40]
   },
   "features": {"capture":1,"statistics":2,"lab":4,"certificates":8,"ota":16,"display":32,"dcc_diagnostics":64,"tx_report":128,"mac_ack":256,"license":512},
   "fields": {"major":[12,2],"minor":[14,2],"compiled":[16,4],"allowed":[20,4],

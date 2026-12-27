@@ -518,6 +518,15 @@ pub fn encode_capabilities(
     id: u32,
     facts: Discovery,
 ) -> Result<usize, BufferTooSmall> {
+    encode_radio_capabilities(out, id, facts, true)
+}
+
+pub fn encode_radio_capabilities(
+    out: &mut [u8],
+    id: u32,
+    facts: Discovery,
+    radio: bool,
+) -> Result<usize, BufferTooSmall> {
     use ctg1::*;
     let mut compiled = FEATURE_CAPTURE | FEATURE_STATISTICS;
     if !crate::config::RX_ONLY {
@@ -553,6 +562,13 @@ pub fn encode_capabilities(
         compiled |= FEATURE_OTA;
     }
     let mut allowed = compiled;
+    if !radio {
+        allowed &= !(FEATURE_CAPTURE
+            | FEATURE_LAB
+            | FEATURE_DCC_DIAGNOSTICS
+            | FEATURE_TX_REPORT
+            | FEATURE_MAC_ACK);
+    }
     if !facts.authenticated {
         allowed &= !FEATURE_CERTIFICATES;
     }
@@ -786,6 +802,15 @@ pub fn encode_enrollment(out: &mut [u8], status: i32) -> Result<usize, BufferToo
     e.bytes(&header(ctg1::ENROLLED, ctg1::ENROLLED_HEADER))?;
     e.bytes(&status.to_le_bytes())?;
     e.bytes(&[(status == OK) as u8, 0, 0, 0])?;
+    e.finish()
+}
+
+pub fn encode_boot_fault(out: &mut [u8], words: [u32; 8]) -> Result<usize, BufferTooSmall> {
+    let mut e = Encoder::new(out)?;
+    e.bytes(&header(ctg1::BOOT_FAULT, ctg1::BOOT_FAULT_HEADER))?;
+    for word in words {
+        e.bytes(&word.to_le_bytes())?;
+    }
     e.finish()
 }
 
