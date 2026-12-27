@@ -37,6 +37,14 @@ pub(super) unsafe extern "C" fn lp_rs_capture(
     if config::BROADCAST_ONLY && !wire::is_broadcast(bytes) {
         return;
     }
+    #[cfg(target_os = "none")]
+    {
+        extern "C" {
+            fn lp_logger_capture(data: *const u8, len: usize, rssi: i8);
+        }
+        // SAFETY: the logger copies synchronously into a bounded queue.
+        unsafe { lp_logger_capture(data, len, rssi) };
+    }
     let family = message_family::classify(bytes);
     LP_WIFI_RX_PACKETS.fetch_add(1, Ordering::Relaxed);
     let Some(mut packet) = RX_POOL.try_acquire() else {
@@ -172,4 +180,24 @@ pub extern "C" fn lp_rs_dcc_gate(packet_len: u32, now_us: i64) -> u32 {
 #[no_mangle]
 pub(super) extern "C" fn lp_rs_statistics_tick() {
     STATS_TICK.signal(());
+}
+
+/// Encode a response in the logger worker, without using the radio or BLE queues.
+///
+/// # Safety
+/// Caller provides disjoint buffers of cap writable and len readable bytes.
+#[cfg(target_os = "none")]
+#[no_mangle]
+pub unsafe extern "C" fn lp_encode_usb_log(
+    out: *mut u8,
+    cap: usize,
+    id: u32,
+    offset: u32,
+    data: *const u8,
+    len: usize,
+) -> usize {
+    // SAFETY: the worker owns these distinct static buffers during the call.
+    let output = unsafe { core::slice::from_raw_parts_mut(out, cap) };
+    let input = unsafe { core::slice::from_raw_parts(data, len) };
+    wire::encode_usb_log(output, id, offset, input).unwrap_or(0)
 }

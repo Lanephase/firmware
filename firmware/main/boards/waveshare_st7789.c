@@ -22,7 +22,8 @@ static const char *TAG = "waveshare-ui";
 // https://github.com/waveshareteam/esp32-c5-lcd-1.47
 enum {
     WIDTH = 172, HEIGHT = 320, DRAW_ROWS = 8, X_GAP = 34, Y_GAP = 0,
-    LCD_CS = 23, LCD_CLK = 7, LCD_MOSI = 6, LCD_DC = 24, LCD_BL = 10, LCD_RST = 26, KEY = 28, SD_CS = 4,
+    LCD_CS = 23, LCD_CLK = 7, LCD_MOSI = 6, LCD_DC = 24, LCD_BL = 10,
+    LCD_RST = 26, KEY = 28, SD_CS = 4, SD_MISO = 5,
 };
 static bool key_down(void) { return gpio_get_level(KEY) == 0; }
 #else
@@ -121,7 +122,13 @@ esp_err_t lp_ui_board_init(lp_ui_display_t *out)
     ESP_RETURN_ON_ERROR(gpio_config(&key), TAG, "BOOT key");
 #endif
     const spi_bus_config_t spi_config = {
-        .mosi_io_num = LCD_MOSI, .miso_io_num = GPIO_NUM_NC, .sclk_io_num = LCD_CLK,
+        .mosi_io_num = LCD_MOSI,
+#if CONFIG_LP_BOARD_WAVESHARE_LCD_147
+        .miso_io_num = SD_MISO,
+#else
+        .miso_io_num = GPIO_NUM_NC,
+#endif
+        .sclk_io_num = LCD_CLK,
         .quadwp_io_num = GPIO_NUM_NC, .quadhd_io_num = GPIO_NUM_NC,
         .max_transfer_sz = WIDTH * DRAW_ROWS * 2,
     };

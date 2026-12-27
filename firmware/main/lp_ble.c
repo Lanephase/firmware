@@ -2,6 +2,7 @@
 #include "sdkconfig.h"
 #include "ui/ui.h"
 #include "settings.h"
+#include "lp_logger.h"
 
 #include <stdbool.h>
 #include <string.h>
@@ -345,6 +346,29 @@ static int gatt_access(uint16_t connection_handle, uint16_t attr_handle,
     return 0;
 }
 
+static const ble_uuid128_t logger_uuid = BLE_UUID128_INIT(
+    0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
+    0xf3, 0x4e, 0x7f, 0xf9, 0x04, 0x00, 0x50, 0x4c);
+
+static int logger_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
+{
+    (void)attr;
+    (void)arg;
+    uint32_t epoch = lp_ble_epoch();
+    if (conn != conn_handle || !lp_ble_session_ready(epoch) || !lp_ble_owner_valid())
+        return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    uint8_t bytes[LP_LOG_REPLY_MAX];
+    if (ctx->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        size_t length = lp_logger_reply(epoch, bytes);
+        return length && !os_mbuf_append(ctx->om, bytes, length) ? 0 : BLE_ATT_ERR_UNLIKELY;
+    }
+    uint16_t n = 0;
+    if (ctx->op != BLE_GATT_ACCESS_OP_WRITE_CHR || OS_MBUF_PKTLEN(ctx->om) > 20 ||
+        ble_hs_mbuf_to_flat(ctx->om, bytes, 20, &n))
+        return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    return lp_logger_request(epoch, bytes, n) ? 0 : BLE_ATT_ERR_UNLIKELY;
+}
+
 static const struct ble_gatt_svc_def services[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -361,6 +385,12 @@ static const struct ble_gatt_svc_def services[] = {
                 .access_cb = gatt_access,
                 .val_handle = &tx_value_handle,
                 .flags = BLE_GATT_CHR_F_NOTIFY,
+            },
+            {
+                .uuid = &logger_uuid.u,
+                .access_cb = logger_access,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC |
+                         BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
             },
             {
                 .uuid = &settings_uuid.u,

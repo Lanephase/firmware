@@ -113,9 +113,9 @@ int main(void){
         assert(readback[3]==3+i && !memcmp(readback+7,touchSave+7,5));
     }
     assert(lp_settings_command(2) && marker==2);
-    assert(lp_settings_init() && lp_settings_forgetting() && present && !erased);
+    assert(lp_settings_init() && lp_settings_forgetting() && present && erased==1);
     assert(lp_settings_forgot() && !marker);
     restarting=false; assert(lp_settings_command(3) && marker==3);
-    assert(lp_settings_init() && !present && erased==2 && lp_settings_forgetting());
+    assert(lp_settings_init() && !present && erased==4 && lp_settings_forgetting());
     assert(lp_settings_forgot() && !marker);
 }

@@ -194,6 +194,9 @@ static void draw(lp_ui_screen_t screen, const lp_ui_state_t *state)
     ui.qr_buffer = NULL;
     memset(ui.line, 0, sizeof(ui.line));
     memset(ui.menu_line, 0, sizeof(ui.menu_line));
+    ui.logger_dot = NULL;
+    ui.logger_toggle = NULL;
+    ui.logger_key_hint = NULL;
     ui.progress = NULL;
     if (ui.menu_open) {
         if (ui.compact) ui_key_menu_draw();
@@ -549,6 +552,7 @@ static void refresh(lv_timer_t *timer)
                 ui_set_menu_line(MENU_LINE_COUNTS + i, value);
             }
         }
+        if (ui.menu_page == MENU_LOGGER) ui_logger_refresh();
     }
 }
 

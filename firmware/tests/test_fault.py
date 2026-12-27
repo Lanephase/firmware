@@ -55,6 +55,7 @@ enum { ESP_OK, ESP_FAIL, ESP_OTA_IMG_PENDING_VERIFY, LP_LINK_ERROR };
 static int startup_step, pending, mark_error, ready_at, now, confirmed, step_failed;
 static int rolled, remembered, stats_timer, recovery;
 static jmp_buf reboot;
+static void lp_logger_init(void) {}
 static void statistics_tick(void *p) {(void)p;}
 #define ESP_RETURN_ON_ERROR(call,tag,msg) do { if (startup_step == step_failed) return ESP_FAIL; } while(0)
 #define esp_ota_get_state_partition(p,s) (*(s)=pending,ESP_OK)

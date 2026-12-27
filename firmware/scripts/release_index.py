@@ -72,12 +72,15 @@ def validate(image, data, version):
         layout = [(1, 1, 0xf000, 0x1000), (1, 0, 0x10000, 8192),
                   (0, 16, 0x20000, slot), (0, 17, 0x20000 + slot, slot),
                   (1, 2, 0x20000 + 2 * slot, 0x20000)]
+        if data[0x8042:0x8044] == b"\x01\x40":
+            layout.insert(2, (1, 0x40, 0x12000, 0xe000))
+        end = 0x8000 + len(layout) * 32
         if len(data) > 0x20000 + slot:
             raise ValueError("Recovery image exceeds first application slot")
         if (image["segments"][0]["size"] < 24 or image["segments"][1]["size"] < 192
                 or image["segments"][3]["size"] < 80
                 or data[0x2000] != 233 or data[0x200c:0x200e] != b"\x17\0"
-                or data[0x80a0:0x80a2] != b"\xeb\xeb"):
+                or data[end:end+2] != b"\xeb\xeb"):
             raise ValueError("Invalid recovery headers")
         for i, row in enumerate(layout):
             if struct.unpack_from("<HBBII", data, 0x8000 + i * 32) != (0x50aa, *row):

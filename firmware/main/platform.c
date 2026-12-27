@@ -9,6 +9,7 @@
 #include "ctg1.h"
 #include "ble_ingress.h"
 #include "lp_ble.h"
+#include "lp_logger.h"
 #include "radio.h"
 #include "usb_link.h"
 #include "ui/ui.h"
@@ -222,6 +223,7 @@ static esp_err_t start_drivers(void) {
     startup_step = 13;
     ESP_RETURN_ON_ERROR(lp_cca_start(), TAG, "CCA probe");
 #endif
+    lp_logger_init();
     if (ota_pending_verification()) {
         startup_step = 14;
         const int64_t deadline = esp_timer_get_time() + 5000000;

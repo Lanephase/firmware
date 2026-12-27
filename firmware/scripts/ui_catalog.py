@@ -46,6 +46,9 @@ MENU_FIELDS = {
     "menu.confirm_restart": "menu_confirm_restart",
     "menu.confirm_factory_reset": "menu_confirm_factory_reset",
 }
+LOGGER_FIELDS = ("title recording stopped unavailable storage no_storage sd flash both packets "
+                 "bytes drops free elapsed local_time start stop").split()
+MENU_FIELDS.update({f"logger.{key}": f"logger.{key}" for key in LOGGER_FIELDS})
 MENU_ITEMS = "overview radio display language system".split()
 MENU_FAMILIES = "cam denm mapem spatem ivim other".split()
 MENU_FIELDS.update({f"menu.{key}": f"menu_items[{index}]"
@@ -126,6 +129,9 @@ def check_width(tag, key, text, widths):
                 raise ValueError(f"{tag}.{key}: exceeds two 87px lines")
     if key in compact:
         sizes.append(compact[key])
+    if key.startswith("logger."):
+        sizes = [(16, 132), (20, 172)] if key.split(".")[1] in {
+            "recording", "stopped", "unavailable"} else [(16, 148)]
     if key.startswith("radio."):
         sizes = [(12, 66)]
     if key == "rate":
@@ -173,6 +179,10 @@ def read_catalog(directory):
                 raise ValueError(f"{tag}.rate: exceeds display buffer")
         for state in ("on", "off"):
             check_width(tag, "menu.sync", strings["menu.sync"] + ": " + strings[f"menu.{state}"], widths)
+        for key in ("no_storage", "sd", "flash", "both"):
+            row = strings["logger.storage"] + ": " + strings["logger." + key]
+            if sum(widths[12][c] for c in row) > 152:
+                raise ValueError(f"{tag}: logger row too wide: {row}")
         ids[number] = (tag, data)
     if any(n not in ids or ids[n][0] != tag for n, tag in [(1, "en"), (2, "de")]):
         raise ValueError("Keep the existing NVS identifiers en=1 and de=2")
