@@ -1,4 +1,5 @@
 #include "settings.h"
+#include "lp_access.h"
 #include "lp_controls.h"
 #include "sdkconfig.h"
 #include "ui/ui.h"
@@ -149,8 +150,8 @@ bool lp_settings_init(void)
     }
 #endif
     nvs_close(h);
-    ready = ok;
-    return ok;
+    ready = ok && lp_access_init(reset == 3);
+    return ready;
 }
 
 bool lp_settings_forgetting(void) { return reset != 0; }

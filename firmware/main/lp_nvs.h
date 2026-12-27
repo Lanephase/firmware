@@ -24,3 +24,6 @@
 #define LP_NVS_LICENSE_ISSUER "issuer-v1"
 #define LP_NVS_LICENSE_DEVICE "device-v1"
 #define LP_NVS_LICENSE_RECORD "record-v1"
+
+#define LP_NVS_ACCESS_NAMESPACE "lp-access"
+#define LP_NVS_ACCESS_RECORD "access-v1"

@@ -16,7 +16,7 @@ enum {
     WIDTH = 240, HEIGHT = 280, QR_VERSION = 6, QR_MARGIN = 4,
 };
 
-enum key_item { KEY_INFO, KEY_RADIO, KEY_LEVEL, KEY_LANGUAGE, KEY_LOGGER, KEY_EXIT, KEY_COUNT };
+enum key_item { KEY_INFO, KEY_RADIO, KEY_LEVEL, KEY_LANGUAGE, KEY_LOGGER, KEY_USB, KEY_EXIT, KEY_COUNT };
 
 enum menu_page {
     MENU_INDEX, MENU_OVERVIEW, MENU_LOGGER, MENU_DISPLAY, MENU_LANGUAGE, MENU_SYSTEM, MENU_CONFIRM,
@@ -131,6 +131,7 @@ bool ui_save_settings(lp_settings_t settings);
 const char *ui_link_status(const lp_ui_state_t *state);
 void ui_set_menu_line(size_t index, const char *value);
 bool ui_save_language(lp_language_t id);
+void ui_access_tick(void);
 void ui_draw_menu(void);
 void ui_key_menu_draw(void);
 void ui_key_menu_press(lp_ui_press_t press);

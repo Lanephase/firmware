@@ -105,3 +105,9 @@ When adding a board, assign a new immutable code, define its maximum flags,
 generate the app preview catalog, update the contract pin, and exercise both
 the normal profile and its missing-peripheral paths. Changes to field meanings
 or lengths require a new version.
+
+## USB pairing and settings protection
+
+[Receiver access v1](receiver-access.md) allows a Mac to pair over USB independently
+of Bluetooth. USB pairing is on by default. The optional six-digit settings
+PIN is off by default. Turning off pairing also removes the registered Mac.

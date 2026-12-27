@@ -52,7 +52,8 @@ static bool failed;
 static uint8_t block[BLOCK], tail[16];
 static unsigned used;
 static uint8_t *ring;
-static uint32_t capacity, first, end;
+static uint32_t capacity, prefix, head, occupied;
+static bool manual;
 static int64_t ring_start, ring_origin;
 
 static uint32_t word(const uint8_t *src) {
@@ -132,24 +133,44 @@ static bool scan(void) {
     recover();
     return true;
 }
+// Keep at least a quarter of PSRAM and 1 MiB free for the radio, display and OTA.
+// The transport and archive importer accept at most 16 MiB per file.
+static void allocate_ring(void) {
+    const unsigned caps = MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT;
+    size_t total = heap_caps_get_total_size(caps);
+    size_t available = heap_caps_get_free_size(caps);
+    size_t largest = heap_caps_get_largest_free_block(caps);
+    size_t reserve = total / 4 > MIB ? total / 4 : MIB;
+    size_t budget = available > reserve ? available - reserve : 0;
+    if (budget > largest)
+        budget = largest;
+    if (budget > 16 * MIB)
+        budget = 16 * MIB;
+    for (capacity = budget & ~65535u; capacity; capacity /= 2) {
+        ring = heap_caps_malloc(capacity, caps);
+        if (ring)
+            return;
+        if (capacity <= 65536)
+            break;
+    }
+    ring = malloc(8192);
+    capacity = ring ? 8192 : 0;
+}
+
 void store_init(lp_policy_t policy) {
     close_reader();
     if (state.recording)
         store_stop();
     free(ring);
     state = (lp_logger_ui_t){0};
-    first = end = count = used = 0;
+    prefix = head = occupied = count = used = 0;
+    manual = false;
     space_checked = 0;
     snapshot = (lp_file_t){0};
     failed = false;
     flash = NULL;
     cfg = policy;
-    ring = heap_caps_malloc(128 * 1024, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    capacity = ring ? 128 * 1024 : 8192;
-    if (!ring)
-        ring = malloc(capacity);
-    if (!ring)
-        capacity = 0;
+    allocate_ring();
     serial = esp_random() & 0x3fffffff;
     if (!cfg.owner) {
         failed = true;
@@ -174,8 +195,8 @@ void store_init(lp_policy_t policy) {
 }
 void store_policy(lp_policy_t policy) {
     cfg = policy;
-    if (!(cfg.flags & BUFFER_OFFLINE) && !snapshot.id)
-        first = end = 0;
+    if (!(cfg.flags & BUFFER_OFFLINE) && !snapshot.id && !manual)
+        prefix = head = occupied = 0;
 }
 static bool append(const uint8_t *p, size_t n) {
     if (stream) {
@@ -239,7 +260,28 @@ static bool finish(bool ok) {
     failed = !ok;
     return ok;
 }
-bool store_stop(void) { return state.recording && finish(true); }
+bool store_ram_active(void) { return manual && !snapshot.id && state.recording; }
+bool store_ram_manual(void) { return manual; }
+uint32_t store_ram_used(void) { return prefix + occupied; }
+
+static void freeze(void) {
+    if (manual)
+        state.recording = false;
+    if (occupied)
+        snapshot = (lp_file_t){next_id() | 0x80000000u, store_ram_used()};
+    else {
+        manual = false;
+        prefix = head = 0;
+    }
+}
+bool store_stop(void) {
+    if (!state.recording)
+        return false;
+    if (!store_ram_active())
+        return finish(true);
+    freeze();
+    return true;
+}
 static bool segment(void) {
     if (state.sd) {
         if (count > cfg.segments || !access(temp, F_OK))
@@ -266,7 +308,7 @@ static bool segment(void) {
     return true;
 }
 bool store_start(int64_t now, int64_t utc) {
-    if (state.recording || (state.sd && count > cfg.segments))
+    if (state.recording || (occupied && !snapshot.id) || (state.sd && count > cfg.segments))
         return false;
     start = anchor = now;
     origin = utc;
@@ -274,38 +316,84 @@ bool store_start(int64_t now, int64_t utc) {
     failed = !segment();
     return !failed;
 }
+bool store_start_ram(int64_t now, int64_t utc) {
+    if (!capacity || state.recording || snapshot.id || occupied)
+        return false;
+    prefix = lp_pcap_header(ring, capacity, utc != 0);
+    if (!prefix)
+        return false;
+    head = 0;
+    ring_start = start = now;
+    ring_origin = utc;
+    manual = state.recording = true;
+    state.packets = state.bytes = state.drops = state.elapsed_s = 0;
+    return true;
+}
+
+// The PCAPNG section/interface prefix stays fixed. Offset zero in the data
+// region always denotes the oldest complete enhanced packet block.
+static void ring_copy(uint32_t offset, uint8_t *data, size_t length, bool write) {
+    uint32_t span = capacity - prefix;
+    uint32_t at = (head + offset) % span;
+    size_t n = length < span - at ? length : span - at;
+    if (write) {
+        memcpy(ring + prefix + at, data, n);
+        memcpy(ring + prefix, data + n, length - n);
+    } else {
+        memcpy(data, ring + prefix + at, n);
+        memcpy(data + n, ring + prefix, length - n);
+    }
+}
 static void buffer_frame(int64_t now, int64_t utc, const uint8_t *frame, size_t len, int8_t rssi,
                          uint32_t drops) {
     if (snapshot.id || !capacity)
         return;
-    if (!end) {
+    if (!prefix) {
         ring_start = now;
         ring_origin = utc;
-        end = first = lp_pcap_header(ring, capacity, utc != 0);
+        prefix = lp_pcap_header(ring, capacity, utc != 0);
+        state.packets = state.bytes = state.elapsed_s = 0;
+        state.drops = drops;
     }
-    // Keep block boundaries intact. Compaction amortizes the wrap cost on large PSRAM buffers.
+    if (!prefix || now < ring_start)
+        return;
     size_t n = lp_pcap_record(block, sizeof block, frame, len, ring_origin + now - ring_start,
                               CONFIG_LP_RX_FREQUENCY_MHZ, rssi, drops);
-    if (!n || n + first > capacity)
+    uint32_t span = capacity - prefix;
+    if (!n || n > span) {
+        state.drops++;
         return;
-    if (n + end > capacity) {
-        unsigned pos = first;
-        unsigned reserve = capacity / 16;
-        do {
-            pos += word(ring + pos + 4);
-            state.drops++;
-        } while (pos < end && end - pos + n + first + reserve > capacity);
-        memmove(ring + first, ring + pos, end - pos);
-        end -= pos - first;
     }
-    memcpy(ring + end, block, n);
-    end += n;
+    while (occupied + n > span) {
+        state.drops++;
+        if (cfg.stop_full) {
+            freeze();
+            return;
+        }
+        uint8_t size[4];
+        ring_copy(4, size, sizeof size, false);
+        uint32_t oldest = word(size);
+        if (oldest < 12 || oldest > occupied) {
+            failed = true;
+            freeze();
+            return;
+        }
+        head = (head + oldest) % span;
+        occupied -= oldest;
+    }
+    ring_copy(occupied, block, n, true);
+    occupied += n;
+    state.packets++;
+    state.bytes += n;
+    state.elapsed_s = (now - ring_start) / 1000000;
+    if (cfg.stop_full && occupied == span)
+        freeze();
 }
 void store_capture(int64_t now, const uint8_t *frame, size_t len, int8_t rssi, uint32_t dropped,
                    int64_t utc) {
     state.drops += dropped;
-    if (!state.recording) {
-        if (cfg.flags & BUFFER_OFFLINE)
+    if (!state.recording || store_ram_active()) {
+        if (store_ram_active() || (cfg.flags & BUFFER_OFFLINE))
             buffer_frame(now, utc, frame, len, rssi, dropped);
         return;
     }
@@ -340,8 +428,9 @@ void store_capture(int64_t now, const uint8_t *frame, size_t len, int8_t rssi, u
 void store_tick(int64_t now, bool connected) {
     if (reader && (!connected || now >= reader_until))
         close_reader();
-    if (connected && end > first && !snapshot.id)
-        snapshot = (lp_file_t){esp_random() | 0x80000000u, end};
+    if (!manual && occupied && !snapshot.id &&
+        (connected || (cfg.minutes && now - ring_start >= 60000000LL * cfg.minutes)))
+        freeze();
     if (state.recording) {
         state.elapsed_s = (now - start) / 1000000;
         if (cfg.minutes && state.elapsed_s >= 60u * cfg.minutes)
@@ -362,7 +451,7 @@ void store_tick(int64_t now, bool connected) {
         if (esp_vfs_fat_info(LP_STORE_ROOT, &total, &free_bytes) == ESP_OK)
             state.free_kib = free_bytes / 1024;
     } else if (state.flash && !count)
-        state.free_kib = (flash->size - (state.recording ? active.size : 0) - 16) / 1024;
+        state.free_kib = (flash->size - (state.recording && !store_ram_active() ? active.size : 0) - 16) / 1024;
 }
 lp_file_t store_file(unsigned i) { return i == 0 ? snapshot : (i <= count ? files[i - 1] : (lp_file_t){0}); }
 bool store_read(uint32_t id, uint32_t offset, void *out, size_t length) {
@@ -373,7 +462,16 @@ bool store_read(uint32_t id, uint32_t offset, void *out, size_t length) {
         if (file.id != id || offset > file.size || length > file.size - offset)
             continue;
         if (!i) {
-            memcpy(out, ring + offset, length);
+            uint8_t *dst = out;
+            if (offset < prefix) {
+                size_t n = length < prefix - offset ? length : prefix - offset;
+                memcpy(dst, ring + offset, n);
+                offset += n;
+                dst += n;
+                length -= n;
+            }
+            if (length)
+                ring_copy(offset - prefix, dst, length, false);
             return true;
         }
         if (!state.sd)
@@ -408,7 +506,8 @@ bool store_delete(uint32_t id) {
         close_reader();
     if (id == snapshot.id) {
         snapshot = (lp_file_t){0};
-        first = end = 0;
+        prefix = head = occupied = 0;
+        manual = false;
         return true;
     }
     for (unsigned i = 0; i < count; i++)

@@ -1,3 +1,4 @@
+#include "lp_access.h"
 #include "ui_internal.h"
 #include "status_light.h"
 #include "lp_ble.h"
@@ -34,7 +35,7 @@ static lp_settings_t observe_settings(void)
 // Store a change made on the device itself.
 bool ui_store_settings(lp_settings_t settings)
 {
-    if (!lp_settings_set(settings)) return false;
+    if (!lp_access_local_allowed() || !lp_settings_set(settings)) return false;
     observe_settings();
     return true;
 }
@@ -445,6 +446,7 @@ static void refresh(lv_timer_t *timer)
         ui.menu_command = MENU_COMMAND_NONE;
         ui.drawn = false;
     }
+    ui_access_tick();
     if (!ui.drawn || screen != ui.active ||
         (screen == LP_SCREEN_PAIRING && (ui.qr_deadline != state.pairing.deadline_ms ||
                                         ui.comparison_token != state.pairing.comparison_token))) {

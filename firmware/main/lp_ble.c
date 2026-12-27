@@ -1,3 +1,4 @@
+#include "lp_access.h"
 #include "lp_ble_internal.h"
 #include "sdkconfig.h"
 #include "ui/ui.h"
@@ -89,7 +90,7 @@ static void arm_enrollment(enum enrollment_mode mode);
 static struct ble_npl_event enroll_event;
 static struct ble_npl_event touch_open_event, touch_cancel_event;
 static struct ble_npl_callout enrollment_timer;
-static bool display_passkey, local_enrollment, pairing_failed, pairing_expired, usb_enrollment;
+static bool display_passkey, local_enrollment, pairing_failed, pairing_expired;
 static uint32_t enrollment_passkey;
 static uint32_t comparison_sequence, pending_comparison;
 static bool comparison_approved;
@@ -161,7 +162,7 @@ static bool enrollment_pending(void)
 static void publish_pairing(void)
 {
     lp_ui_pairing_t ui = {
-        .local_pairing = local_enrollment && !(enrollment_pending() && usb_enrollment),
+        .local_pairing = local_enrollment,
         .deadline_ms = (uint32_t)(enrollment_deadline_us / 1000),
         .numeric = local_enrollment,
         .comparison_token = pending_comparison,
@@ -258,7 +259,7 @@ static void on_touch_open(struct ble_npl_event *event)
 static void on_touch_cancel(struct ble_npl_event *event)
 {
     (void)event;
-    if (local_enrollment && !lp_ble_owner_valid() && enrollment_pending() && !usb_enrollment) {
+    if (local_enrollment && enrollment_pending() && !comparison_approved) {
         cancel_enrollment(false);
     }
 }
@@ -273,7 +274,6 @@ static void arm_enrollment(enum enrollment_mode mode)
 {
     enrollment_deadline_us = esp_timer_get_time() + LP_BLE_ENROLLMENT_WINDOW_US;
     enrollment_mode = mode;
-    usb_enrollment = mode == ENROLLMENT_OVER_USB;
     pairing_failed = pairing_expired = false;
     clear_comparison();
     if (display_passkey && !local_enrollment) {
@@ -288,7 +288,7 @@ static void arm_enrollment(enum enrollment_mode mode)
 static enum enrollment_mode take_enrollment(void)
 {
     const enum enrollment_mode mode = enrollment_mode;
-    if (mode != ENROLLMENT_CLOSED && esp_timer_get_time() > enrollment_deadline_us) {
+    if (mode != ENROLLMENT_CLOSED && esp_timer_get_time() >= enrollment_deadline_us) {
         cancel_enrollment(true);
         return ENROLLMENT_CLOSED;
     }
@@ -299,6 +299,7 @@ static enum enrollment_mode take_enrollment(void)
 static int settings_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
 {
     (void)attr;
+    if (!lp_access_ble_allowed(lp_ble_epoch())) return BLE_ATT_ERR_INSUFFICIENT_AUTHOR;
     const bool extended = arg != NULL;
     if (conn != conn_handle || !link_secured || !lp_ble_owner_valid() || !notify_enabled)
         return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
@@ -369,6 +370,27 @@ static int logger_access(uint16_t conn, uint16_t attr, struct ble_gatt_access_ct
     return lp_logger_request(epoch, bytes, n) ? 0 : BLE_ATT_ERR_UNLIKELY;
 }
 
+static const ble_uuid128_t access_uuid = BLE_UUID128_INIT(
+    0x7d, 0x4f, 0x5c, 0x80, 0x6f, 0x4e, 0x19, 0xb5,
+    0xf3, 0x4e, 0x7f, 0xf9, 0x05, 0x00, 0x50, 0x4c);
+static int access_control(uint16_t conn, uint16_t attr, struct ble_gatt_access_ctxt *ctx, void *arg)
+{
+    (void)attr;
+    (void)arg;
+    uint32_t epoch = lp_ble_epoch();
+    if (conn != conn_handle || !lp_ble_session_ready(epoch) || !lp_ble_owner_valid())
+        return BLE_ATT_ERR_INSUFFICIENT_AUTHEN;
+    uint8_t bytes[8];
+    if (ctx->op == BLE_GATT_ACCESS_OP_READ_CHR) {
+        lp_access_ble_status(epoch, bytes);
+        return os_mbuf_append(ctx->om, bytes, 4) ? BLE_ATT_ERR_INSUFFICIENT_RES : 0;
+    }
+    uint16_t size = 0;
+    if (ctx->op != BLE_GATT_ACCESS_OP_WRITE_CHR || OS_MBUF_PKTLEN(ctx->om) != 8 ||
+        ble_hs_mbuf_to_flat(ctx->om, bytes, 8, &size)) return BLE_ATT_ERR_INVALID_ATTR_VALUE_LEN;
+    return lp_access_ble(epoch, bytes, size) ? 0 : BLE_ATT_ERR_UNLIKELY;
+}
+
 static const struct ble_gatt_svc_def services[] = {
     {
         .type = BLE_GATT_SVC_TYPE_PRIMARY,
@@ -407,6 +429,12 @@ static const struct ble_gatt_svc_def services[] = {
                          BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
             },
 #endif
+            {
+                .uuid = &access_uuid.u,
+                .access_cb = access_control,
+                .flags = BLE_GATT_CHR_F_READ | BLE_GATT_CHR_F_READ_ENC |
+                         BLE_GATT_CHR_F_WRITE | BLE_GATT_CHR_F_WRITE_ENC,
+            },
             { 0 },
         },
     },
@@ -463,16 +491,10 @@ static int gap_event(struct ble_gap_event *event, void *arg)
         const enum enrollment_mode mode = take_enrollment();
         /* Existing bonds remain usable; require passkey authentication only
          * when opening a new enrollment on display-enabled development units. */
-        ble_hs_cfg.sm_mitm = display_passkey && mode != ENROLLMENT_CLOSED;
-        if (mode == ENROLLMENT_OVER_USB) {
-            /* The USB enrollment client drives SMP through the host's bonding call
-             * and may be recovering a stale bond for a known peer. */
-            enrollment_conn_handle = event->connect.conn_handle;
-            publish_pairing();
-            return 0;
-        }
-
-        const bool start_pairing = mode == ENROLLMENT_ON_STARTUP || mode == ENROLLMENT_ON_TOUCH;
+        /* USB authorizes one attempt. Request SMP from the peripheral as well:
+         * CoreBluetooth does not expose a central-side pair() operation. */
+        const bool start_pairing = mode != ENROLLMENT_CLOSED;
+        ble_hs_cfg.sm_mitm = display_passkey && start_pairing;
         if (start_pairing ||
             (lp_ble_owner_is(&desc.peer_id_addr) && lp_ble_peer_bonded(&desc.peer_id_addr))) {
             /* Request pairing for a fresh device, or restore security for the
@@ -730,7 +752,7 @@ void lp_ble_begin_enrollment(void)
 static void enroll_on_host(struct ble_npl_event *event)
 {
     (void)event;
-    if (!lp_ble_owner_store_ready() || lp_ble_owner_prune() != 0) {
+    if (!lp_access_usb_enroll() || !lp_ble_owner_store_ready() || lp_ble_owner_prune() != 0) {
         lp_rs_enroll_done(ESP_FAIL);
         return;
     }
