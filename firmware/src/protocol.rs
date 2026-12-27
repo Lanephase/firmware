@@ -638,6 +638,20 @@ pub fn encode_usb_log(
     e.finish()
 }
 
+/// Read-only USB presence. No request ID, authorization, or pairing state.
+pub fn encode_usb_presence(
+    out: &mut [u8],
+    suffix: [u8; 2],
+    profile: u8,
+    version: &[u8; 32],
+) -> Result<usize, BufferTooSmall> {
+    let mut e = Encoder::new(out)?;
+    e.bytes(&header(24, 48))?;
+    e.bytes(&[1, suffix[0], suffix[1], 0, profile, 0, 0, 0])?;
+    e.bytes(version)?;
+    e.finish()
+}
+
 pub fn encode_usb_access(out: &mut [u8], reply: &[u8; 84]) -> Result<usize, BufferTooSmall> {
     let mut e = Encoder::new(out)?;
     e.bytes(&header(23, 8))?;

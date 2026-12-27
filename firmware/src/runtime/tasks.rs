@@ -38,12 +38,34 @@ pub(super) fn rate_per_second(current: u32, previous: u32, sample_ms: u32) -> u3
 #[embassy_executor::task]
 pub(super) async fn statistics() {
     let mut out = [0; 128];
+    // The running image and device suffix cannot change before reboot.
+    #[cfg(target_os = "none")]
+    let mut presence = [0u8; 54];
+    #[cfg(target_os = "none")]
+    let mut presence_len = 0;
     let mut previous = PlatformStats::default();
     let mut fault_delay = 0u8;
     let mut previous_wifi = 0u32;
     let mut previous_capture = 0u32;
     loop {
         STATS_TICK.wait().await;
+        #[cfg(target_os = "none")]
+        {
+            if presence_len == 0 {
+                let mut suffix = [0; 2];
+                let mut version = [0; 32];
+                // SAFETY: both writers fill fixed-size stack buffers synchronously.
+                let profile = unsafe { lp_platform_identity(version.as_mut_ptr()) };
+                if version[0] != 0 && unsafe { lp_usb_suffix(suffix.as_mut_ptr()) } {
+                    presence_len =
+                        wire::encode_usb_presence(&mut presence, suffix, profile, &version)
+                            .unwrap_or(0);
+                }
+            }
+            if presence_len != 0 {
+                let _ = emit(&presence[..presence_len], true, true);
+            }
+        }
         if fault_delay == 0 {
             let mut words = [0u32; 8];
             // SAFETY: the C function writes eight words synchronously.

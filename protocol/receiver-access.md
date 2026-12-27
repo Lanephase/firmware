@@ -65,3 +65,17 @@ Do not log requests containing PINs. The switch governs this access protocol
 and legacy USB-initiated BLE enrollment. Legacy enrollment is blocked while
 a PIN or Mac key is registered. USB telemetry, flashing, and existing
 token-authorized capture downloads are separate protocols.
+
+## USB presence v1
+
+The running firmware emits an unrequested CTG1 type 24 record on USB at each
+one-second statistics tick, including when USB pairing is disabled or PIN
+protection is active. The 48-byte header contains version 1 at offset 8, the
+two raw LP suffix bytes in display order at 9–10, zero at 11, the existing
+identity profile at 12, three reserved zero bytes, and the running 32-byte
+version descriptor at 16. Standard CRC32 and COBS follow. The model comes
+from the board hash in the descriptor and the local board catalog. The
+record contains no PIN, challenge, client key or pairing state. It is
+informational only and must never authorize writes or firmware selection.
+An absent record can mean older firmware, a busy port, bootloader mode or
+unavailable USB. The original identity query remains supported.

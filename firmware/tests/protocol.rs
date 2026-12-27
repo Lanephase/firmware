@@ -884,6 +884,20 @@ fn log_frames_are_usb_only_and_match_the_mac_fixture() {
 }
 
 #[test]
+fn usb_presence_is_read_only() {
+    let mut out = [0; 54];
+    let mut version = [0; 32];
+    version[..19].copy_from_slice(b"0.25.0@abcdef012345");
+    let n = encode_usb_presence(&mut out, [0x12, 0x34], 1, &version).unwrap();
+    let mut expected = b"CTG1\x01\x18\x30\x00\x01\x12\x34\x00\x01\0\0\0".to_vec();
+    expected.extend(version);
+    assert_eq!(&out[..n], frame(expected));
+    let raw = decode(&out[..n]);
+    assert_eq!(parse_record(&raw, true), Request::Ignore);
+    assert_eq!(parse_record(&raw, false), Request::Ignore);
+}
+
+#[test]
 fn usb_access_is_exact_and_cable_only() {
     let mut bytes = vec![0; 193];
     bytes[..10].copy_from_slice(b"CTG1\x01\x16\x08\x00\x01\x01");
