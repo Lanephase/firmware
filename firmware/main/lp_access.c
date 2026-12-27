@@ -180,6 +180,14 @@ bool lp_access_ble(uint32_t epoch, const uint8_t *p, size_t n) {
     return ok;
 }
 
+bool lp_usb_suffix(uint8_t out[2]) {
+    uint8_t mac[6];
+    if (esp_read_mac(mac, ESP_MAC_BT) != ESP_OK)
+        return false;
+    memcpy(out, mac + 4, 2);
+    return true;
+}
+
 void lp_access_usb(const uint8_t *p, uint8_t *out) {
     // v1, operation, nonce[32], client[65], current PIN[6], argument[16], signature[64].
     memset(out, 0, 84);
@@ -190,10 +198,8 @@ void lp_access_usb(const uint8_t *p, uint8_t *out) {
         return;
     if (!ready || !policy.usb || p[0] != 1)
         goto done;
-    uint8_t mac[6];
-    if (esp_read_mac(mac, ESP_MAC_BT) != ESP_OK)
+    if (!lp_usb_suffix(out + 38))
         goto done;
-    memcpy(out + 38, mac + 4, 2);
     if (!p[1]) {
         esp_fill_random(challenge, sizeof challenge);
         expires = esp_timer_get_time() + 15000000;

@@ -4,6 +4,8 @@ use core::sync::atomic::AtomicU32;
 
 unsafe extern "C" {
     #[cfg(target_os = "none")]
+    pub(super) fn lp_usb_suffix(out: *mut u8) -> bool;
+    #[cfg(target_os = "none")]
     pub(super) fn lp_access_usb(request: *const u8, reply: *mut u8);
     #[cfg(target_os = "none")]
     pub(super) fn lp_logger_usb_read(request: *const u8);
