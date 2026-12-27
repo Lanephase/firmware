@@ -145,6 +145,7 @@ pub enum Request<'a> {
         id: u32,
     },
     Enroll,
+    UsbLogRead(&'a [u8]),
     Update {
         id: u32,
         operation: u8,
@@ -195,6 +196,14 @@ fn parse_record_for_profile(
     if crc32(&decoded[..n - 4]) != u32_at(decoded, n - 4) {
         return if tx {
             reject(INVALID_CRC)
+        } else {
+            Request::Ignore
+        };
+    }
+    // Optional logger transport. Only the BLE owner can mint a file grant.
+    if decoded[5] == 20 {
+        return if from_usb && header == 32 && n == 36 {
+            Request::UsbLogRead(&decoded[8..32])
         } else {
             Request::Ignore
         };
@@ -604,6 +613,20 @@ pub fn encode_radio_capabilities(
     bytes[OFFSET_PROFILE] = facts.profile;
     let mut e = Encoder::new(out)?;
     e.bytes(&bytes)?;
+    e.finish()
+}
+
+pub fn encode_usb_log(
+    out: &mut [u8],
+    id: u32,
+    offset: u32,
+    body: &[u8],
+) -> Result<usize, BufferTooSmall> {
+    let mut e = Encoder::new(out)?;
+    e.bytes(&header(21, 16))?;
+    e.bytes(&id.to_le_bytes())?;
+    e.bytes(&offset.to_le_bytes())?;
+    e.bytes(body)?;
     e.finish()
 }
 

@@ -113,3 +113,12 @@ Boards without a display have no local controls. Use the app for status and
 the supported system commands. Development builds open a 30-second Bluetooth
 pairing window on an unowned startup and use LE Secure Connections Just Works.
 Pair them in a controlled environment.
+
+## Time and capture peripherals
+
+All catalog boards negotiate clock and recorder service v1. The 1.69-inch
+Waveshare uses a PCF85063 on the touch I²C bus at 0x51. The 1.47-inch
+Waveshare shares SPI2 between the LCD and microSD with independent chip selects.
+The SD bus uses GPIO 4/5/6/7 for CS/MISO/MOSI/CLK. Other boards use the
+monotonic timer anchored by BLE. Storage is detected at boot. See the
+[recording guide](../firmware/README.md#autonomous-capture-and-time).

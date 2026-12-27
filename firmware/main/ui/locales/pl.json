@@ -104,6 +104,23 @@
     "radio.spatem": "SPATEM",
     "radio.ivim": "IVIM",
     "radio.other": "Inne",
-    "menu.brightness": "Jasność"
+    "menu.brightness": "Jasność",
+    "logger.title": "Rejestrator",
+    "logger.recording": "Nagrywanie",
+    "logger.stopped": "Zatrzymano",
+    "logger.unavailable": "Niedostępny",
+    "logger.storage": "Pamięć",
+    "logger.no_storage": "Brak",
+    "logger.sd": "SD",
+    "logger.flash": "Flash",
+    "logger.both": "SD + Flash",
+    "logger.packets": "Pakiety",
+    "logger.bytes": "Bajty",
+    "logger.drops": "Utracone",
+    "logger.free": "Wolne",
+    "logger.elapsed": "Czas",
+    "logger.local_time": "Czas lokalny",
+    "logger.start": "Start",
+    "logger.stop": "Stop"
   }
 }

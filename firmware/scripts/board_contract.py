@@ -30,6 +30,12 @@ def validate(boards):
                 or "lab" not in c["profiles"] or any(k not in METHODS or v != METHODS[k]
                                                      for k, v in c["profiles"].items())):
             raise ValueError(f"Invalid or duplicate board contract: {name}")
+        logger = c["logger"]
+        if (logger["version"] != 1 or any(type(logger[k]) is not bool for k in ("rtc", "sd"))
+                or any(type(logger[k]) is not int for k in ("defaultFileMiB", "maxFileMiB", "defaultFiles", "maxFiles"))
+                or not 1 <= logger["defaultFileMiB"] <= logger["maxFileMiB"] <= 16
+                or not 1 <= logger["defaultFiles"] <= logger["maxFiles"] <= 64):
+            raise ValueError(f"Invalid recorder settings for {name}")
         ids.add(name)
         codes.add(s["code"])
         display = b.get("display")
@@ -71,6 +77,9 @@ def header(name, path):
         raise ValueError("Missing board")
     controls = board["contract"].get("controls") if board else None
     lines = ["#pragma once"]
+    logger = (board or boards[0])["contract"]["logger"]
+    for field in ("rtc", "sd", "defaultFileMiB", "defaultFiles", "maxFileMiB", "maxFiles"):
+        lines.append(f"#define LP_LOG_{field.upper()} {int(logger[field])}")
     for key in ("brightness", "dim", "sleep"):
         values = controls[key] if controls else [0]
         default = controls["defaults"][key] if controls else 0

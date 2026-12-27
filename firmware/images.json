@@ -44,6 +44,15 @@
             "usb",
             "recovery"
           ]
+        },
+        "logger": {
+          "version": 1,
+          "rtc": false,
+          "sd": false,
+          "defaultFileMiB": 4,
+          "defaultFiles": 8,
+          "maxFileMiB": 16,
+          "maxFiles": 64
         }
       }
     },
@@ -91,6 +100,15 @@
             "usb",
             "recovery"
           ]
+        },
+        "logger": {
+          "version": 1,
+          "rtc": false,
+          "sd": false,
+          "defaultFileMiB": 4,
+          "defaultFiles": 8,
+          "maxFileMiB": 16,
+          "maxFiles": 64
         }
       }
     },
@@ -177,6 +195,15 @@
             "dim": 30,
             "sleep": 0
           }
+        },
+        "logger": {
+          "version": 1,
+          "rtc": true,
+          "sd": false,
+          "defaultFileMiB": 4,
+          "defaultFiles": 8,
+          "maxFileMiB": 16,
+          "maxFiles": 64
         }
       }
     },
@@ -224,6 +251,15 @@
             "usb",
             "recovery"
           ]
+        },
+        "logger": {
+          "version": 1,
+          "rtc": false,
+          "sd": false,
+          "defaultFileMiB": 4,
+          "defaultFiles": 8,
+          "maxFileMiB": 16,
+          "maxFiles": 64
         }
       }
     },
@@ -271,6 +307,15 @@
             "usb",
             "recovery"
           ]
+        },
+        "logger": {
+          "version": 1,
+          "rtc": false,
+          "sd": false,
+          "defaultFileMiB": 4,
+          "defaultFiles": 8,
+          "maxFileMiB": 16,
+          "maxFiles": 64
         }
       }
     },
@@ -349,6 +394,15 @@
             "dim": 0,
             "sleep": 0
           }
+        },
+        "logger": {
+          "version": 1,
+          "rtc": false,
+          "sd": true,
+          "defaultFileMiB": 4,
+          "defaultFiles": 8,
+          "maxFileMiB": 16,
+          "maxFiles": 64
         }
       }
     },
@@ -396,6 +450,15 @@
             "usb",
             "recovery"
           ]
+        },
+        "logger": {
+          "version": 1,
+          "rtc": false,
+          "sd": false,
+          "defaultFileMiB": 4,
+          "defaultFiles": 8,
+          "maxFileMiB": 16,
+          "maxFiles": 64
         }
       }
     }

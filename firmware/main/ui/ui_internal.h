@@ -16,10 +16,10 @@ enum {
     WIDTH = 240, HEIGHT = 280, QR_VERSION = 6, QR_MARGIN = 4,
 };
 
-enum key_item { KEY_INFO, KEY_RADIO, KEY_LEVEL, KEY_LANGUAGE, KEY_EXIT, KEY_COUNT };
+enum key_item { KEY_INFO, KEY_RADIO, KEY_LEVEL, KEY_LANGUAGE, KEY_LOGGER, KEY_EXIT, KEY_COUNT };
 
 enum menu_page {
-    MENU_INDEX, MENU_OVERVIEW, MENU_DISPLAY, MENU_LANGUAGE, MENU_SYSTEM, MENU_CONFIRM,
+    MENU_INDEX, MENU_OVERVIEW, MENU_LOGGER, MENU_DISPLAY, MENU_LANGUAGE, MENU_SYSTEM, MENU_CONFIRM,
     MENU_RADIO, // Key menu only; the touch overview includes the counters.
 };
 
@@ -34,7 +34,28 @@ struct view {
     uint32_t color;
 };
 
+struct logger_copy {
+    const char *title;
+    const char *recording;
+    const char *stopped;
+    const char *unavailable;
+    const char *storage;
+    const char *no_storage;
+    const char *sd;
+    const char *flash;
+    const char *both;
+    const char *packets;
+    const char *bytes;
+    const char *drops;
+    const char *free;
+    const char *elapsed;
+    const char *local_time;
+    const char *start;
+    const char *stop;
+};
+
 struct translation {
+    struct logger_copy logger;
     const char *compare, *yes, *no;
     const char *prompt, *firmware, *board, *pair, *keep_on, *boot;
     const char *select_device, *passcode, *reception, *duration, *rx, *rate, *no_radio;
@@ -57,6 +78,7 @@ struct ui_context {
     lv_obj_t *roller, *language_prompt;
     lv_obj_t *screen, *line[3], *progress;
     lv_obj_t *menu_line[MENU_LINE_COUNTS + 6];
+    lv_obj_t *logger_dot, *logger_toggle, *logger_key_hint;
     lv_draw_buf_t *qr_buffer;
     uint32_t qr_deadline, comparison_token;
     lv_image_dsc_t logo;
@@ -112,6 +134,7 @@ bool ui_save_language(lp_language_t id);
 void ui_draw_menu(void);
 void ui_key_menu_draw(void);
 void ui_key_menu_press(lp_ui_press_t press);
+void ui_logger_refresh(void);
 
 /* compact.c: narrow key-driven panels. LVGL task only. */
 void ui_compact_screen(lp_ui_screen_t screen, const lp_ui_state_t *state, const struct view *view);

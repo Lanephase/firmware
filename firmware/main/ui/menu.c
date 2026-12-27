@@ -6,6 +6,7 @@
 #include <string.h>
 #include "esp_system.h"
 #include "lp_ble.h"
+#include "lp_logger.h"
 
 static const uint8_t brightness_steps[] = LP_CHOICES_BRIGHTNESS;
 
@@ -35,6 +36,7 @@ const char *ui_menu_page_title(enum menu_page page)
         case MENU_INDEX: return ui.copy->menu_title;
         case MENU_OVERVIEW: return ui.copy->menu_items[0];
         case MENU_RADIO: return ui.copy->menu_items[1];
+        case MENU_LOGGER: return ui.copy->logger.title;
         case MENU_DISPLAY: return ui.copy->menu_items[2];
         case MENU_LANGUAGE: return ui.copy->menu_items[3];
         case MENU_SYSTEM:
@@ -83,14 +85,158 @@ static void menu_select(lv_event_t *event)
 
 static void menu_index(void)
 {
-    static const enum menu_page pages[] = {MENU_OVERVIEW, MENU_DISPLAY, MENU_LANGUAGE, MENU_SYSTEM};
-    int y = 40;
+    static const enum menu_page pages[] = {
+        MENU_OVERVIEW, MENU_LOGGER, MENU_DISPLAY, MENU_LANGUAGE, MENU_SYSTEM,
+    };
+    int y = 39;
     for (unsigned i = 0; i < sizeof(pages) / sizeof(pages[0]); ++i) {
         if (pages[i] == MENU_DISPLAY && !lp_ui_has_backlight()) continue;
-        ui_menu_button(y, 48, ui_menu_page_title(pages[i]), 16, menu_select,
+        ui_menu_button(y, 40, ui_menu_page_title(pages[i]), 16, menu_select,
                        (void *)(uintptr_t)pages[i]);
-        y += 55;
+        y += 44;
     }
+}
+
+enum {
+    LOGGER_LINE_STATUS,
+    LOGGER_LINE_STORAGE,
+    LOGGER_LINE_PACKETS,
+    LOGGER_LINE_BYTES,
+    LOGGER_LINE_DROPS,
+    LOGGER_LINE_FREE,
+    LOGGER_LINE_ELAPSED,
+    LOGGER_LINE_CLOCK,
+};
+
+static void logger_set_line(size_t index, const char *label, const char *value)
+{
+    if (!ui.menu_line[index]) return;
+    char text[72];
+    snprintf(text, sizeof(text), "%s: %s", label, value);
+    if (strcmp(text, lv_label_get_text(ui.menu_line[index])) != 0)
+        lv_label_set_text(ui.menu_line[index], text);
+}
+
+static void logger_toggle_click(lv_event_t *event)
+{
+    (void)event;
+    const lp_ui_state_t state = ui_snapshot();
+    if (!ui.menu_open || ui.menu_page != MENU_LOGGER || ui_ota_locks_menu(&state)) return;
+    if (lp_logger_toggle()) ui_logger_refresh();
+}
+
+void ui_logger_refresh(void)
+{
+    if (!ui.menu_open || ui.menu_page != MENU_LOGGER) return;
+
+    lp_logger_ui_t logger = {0};
+    const bool available = lp_logger_ui(&logger);
+    const bool can_toggle = available && (logger.recording || logger.sd ||
+                                           (logger.flash && logger.free_kib));
+    const struct logger_copy *copy = &ui.copy->logger;
+    const char *status = !available ? copy->unavailable :
+                         logger.recording ? copy->recording : copy->stopped;
+    const uint32_t dot_color = available && logger.recording ? RED :
+                               available ? MUTED : DIVIDER;
+    if (ui.logger_dot)
+        lv_obj_set_style_bg_color(ui.logger_dot, lv_color_hex(dot_color), 0);
+    if (ui.menu_line[LOGGER_LINE_STATUS] &&
+        strcmp(status, lv_label_get_text(ui.menu_line[LOGGER_LINE_STATUS])) != 0)
+        lv_label_set_text(ui.menu_line[LOGGER_LINE_STATUS], status);
+
+    const char *storage = !available || (!logger.sd && !logger.flash) ? copy->no_storage :
+                          logger.sd && logger.flash ? copy->both :
+                          logger.sd ? copy->sd : copy->flash;
+    char value[48];
+    logger_set_line(LOGGER_LINE_STORAGE, copy->storage, storage);
+
+    if (available) {
+        snprintf(value, sizeof(value), "%" PRIu32, logger.packets);
+        logger_set_line(LOGGER_LINE_PACKETS, copy->packets, value);
+        snprintf(value, sizeof(value), "%" PRIu32, logger.bytes);
+        logger_set_line(LOGGER_LINE_BYTES, copy->bytes, value);
+        snprintf(value, sizeof(value), "%" PRIu32, logger.drops);
+        logger_set_line(LOGGER_LINE_DROPS, copy->drops, value);
+        snprintf(value, sizeof(value), "%" PRIu32 " KiB", logger.free_kib);
+        logger_set_line(LOGGER_LINE_FREE, copy->free, value);
+        snprintf(value, sizeof(value), "%02" PRIu32 ":%02" PRIu32 ":%02" PRIu32,
+                 logger.elapsed_s / 3600u, (logger.elapsed_s / 60u) % 60u,
+                 logger.elapsed_s % 60u);
+        logger_set_line(LOGGER_LINE_ELAPSED, copy->elapsed, value);
+        if (logger.clock_valid) {
+            snprintf(value, sizeof(value), "%02u:%02u", (unsigned)logger.hour,
+                     (unsigned)logger.minute);
+            logger_set_line(LOGGER_LINE_CLOCK, copy->local_time, value);
+            if (ui.menu_line[LOGGER_LINE_CLOCK])
+                lv_obj_remove_flag(ui.menu_line[LOGGER_LINE_CLOCK], LV_OBJ_FLAG_HIDDEN);
+        } else if (ui.menu_line[LOGGER_LINE_CLOCK]) {
+            lv_obj_add_flag(ui.menu_line[LOGGER_LINE_CLOCK], LV_OBJ_FLAG_HIDDEN);
+        }
+    } else {
+        logger_set_line(LOGGER_LINE_PACKETS, copy->packets, "--");
+        logger_set_line(LOGGER_LINE_BYTES, copy->bytes, "--");
+        logger_set_line(LOGGER_LINE_DROPS, copy->drops, "--");
+        logger_set_line(LOGGER_LINE_FREE, copy->free, "--");
+        logger_set_line(LOGGER_LINE_ELAPSED, copy->elapsed, "--:--:--");
+        if (ui.menu_line[LOGGER_LINE_CLOCK])
+            lv_obj_add_flag(ui.menu_line[LOGGER_LINE_CLOCK], LV_OBJ_FLAG_HIDDEN);
+    }
+
+    if (ui.logger_toggle) {
+        lv_label_set_text(ui.logger_toggle,
+                          can_toggle ? (logger.recording ? copy->stop : copy->start) :
+                          copy->unavailable);
+        lv_obj_set_style_text_color(ui.logger_toggle,
+                                    lv_color_hex(can_toggle ? LIME : MUTED), 0);
+    }
+    if (ui.logger_key_hint) {
+        lv_label_set_text(ui.logger_key_hint,
+                          can_toggle ? (logger.recording ? copy->stop : copy->start) :
+                          copy->unavailable);
+        lv_obj_set_style_text_color(ui.logger_key_hint,
+                                    lv_color_hex(can_toggle ? LIME : MUTED), 0);
+    }
+}
+
+static void logger_lines(bool compact)
+{
+    static const int touch_y[] = {96, 116, 136, 156, 176, 196};
+    static const int compact_y[] = {101, 123, 145, 167, 189, 211};
+    for (size_t i = LOGGER_LINE_PACKETS; i <= LOGGER_LINE_CLOCK; ++i) {
+        int y = compact ? compact_y[i - LOGGER_LINE_PACKETS] : touch_y[i - LOGGER_LINE_PACKETS];
+        ui.menu_line[i] = compact ? ui_compact_text(y, 18, 12, TEXT, "") :
+                         ui_label(22, y, 196, 14, TEXT, LV_TEXT_ALIGN_LEFT, "");
+    }
+}
+
+static void logger_touch_page(void)
+{
+    ui_box(12, 36, 216, 47, 8, SURFACE);
+    ui.logger_dot = ui_box(22, 52, 11, 11, 6, MUTED);
+    ui.menu_line[LOGGER_LINE_STATUS] = ui_label(42, 43, 172, 20, TEXT,
+                                                LV_TEXT_ALIGN_LEFT, "");
+    ui.menu_line[LOGGER_LINE_STORAGE] = ui_label(22, 65, 196, 14, MUTED,
+                                                 LV_TEXT_ALIGN_LEFT, "");
+    ui_box(12, 89, 216, 124, 8, SURFACE);
+    logger_lines(false);
+    ui.logger_toggle = ui_menu_button(225, 40, "", 16, logger_toggle_click, NULL);
+    ui_logger_refresh();
+}
+
+static void logger_compact_page(void)
+{
+    const struct logger_copy *copy = &ui.copy->logger;
+    ui_compact_text(8, 24, 16, TEXT, copy->title);
+    ui_box(10, 34, 152, 1, 0, DIVIDER);
+    ui.logger_dot = ui_box(12, 49, 11, 11, 6, MUTED);
+    ui.menu_line[LOGGER_LINE_STATUS] = ui_label(30, 43, 132, 16, TEXT,
+                                                LV_TEXT_ALIGN_LEFT, "");
+    ui.menu_line[LOGGER_LINE_STORAGE] = ui_compact_text(69, 19, 12, MUTED, "");
+    logger_lines(true);
+    ui_label(10, 256, 42, 12, MUTED, LV_TEXT_ALIGN_LEFT, "BOOT");
+    ui.logger_key_hint = ui_label(52, 256, 110, 12, LIME, LV_TEXT_ALIGN_RIGHT, "");
+    ui_key_hint(290, "BOOT 1 s", ui.copy->actions[LP_ACTION_BACK], TEXT);
+    ui_logger_refresh();
 }
 
 const char *ui_link_status(const lp_ui_state_t *state)
@@ -360,6 +506,7 @@ void ui_draw_menu(void)
     memset(ui.menu_line, 0, sizeof(ui.menu_line));
     if (ui.menu_page == MENU_INDEX) menu_index();
     else if (ui.menu_page == MENU_OVERVIEW) menu_overview();
+    else if (ui.menu_page == MENU_LOGGER) logger_touch_page();
     else if (ui.menu_page == MENU_DISPLAY) {
         const lp_settings_t settings = lp_settings_get();
         menu_display(&settings);
@@ -374,6 +521,10 @@ void ui_draw_menu(void)
 
 void ui_key_menu_draw(void)
 {
+    if (ui.menu_page == MENU_LOGGER) {
+        logger_compact_page();
+        return;
+    }
     if (ui.menu_page == MENU_LANGUAGE) {
         ui_draw_languages();
         lv_roller_set_selected(ui.roller, ui.menu_language_index, LV_ANIM_OFF);
@@ -396,16 +547,17 @@ void ui_key_menu_draw(void)
     } else {
         const char *items[] = {ui.copy->actions[LP_ACTION_INFO], ui_menu_page_title(MENU_RADIO),
                                ui.copy->menu_brightness, ui_menu_page_title(MENU_LANGUAGE),
+                               ui.copy->logger.title,
                                ui.copy->actions[LP_ACTION_BACK]};
         ui_compact_text(10, 30, 20, TEXT, ui.copy->menu_title);
         for (unsigned i = 0; i < KEY_COUNT; ++i) {
-            int y = 44 + 37 * i;
-            if (i == ui.key_item) ui_box(6, y, 160, 36, 8, SURFACE);
-            ui_compact_text(y + 2, 32, 16, i == ui.key_item ? LIME : TEXT, items[i]);
+            int y = 40 + 34 * (int)i;
+            if (i == ui.key_item) ui_box(6, y, 160, 33, 8, SURFACE);
+            ui_compact_text(y + 1, 31, 16, i == ui.key_item ? LIME : TEXT, items[i]);
         }
     }
-    ui_key_hint(235, "BOOT", ">", TEXT);
-    ui_key_hint(272, "BOOT 1 s", "OK", LIME);
+    ui_key_hint(258, "BOOT", ">", TEXT);
+    ui_key_hint(291, "BOOT 1 s", "OK", LIME);
 }
 
 void ui_key_menu_press(lp_ui_press_t press)
@@ -430,7 +582,16 @@ void ui_key_menu_press(lp_ui_press_t press)
                 ui.menu_page = MENU_LANGUAGE;
                 break;
             }
+            case KEY_LOGGER: ui.menu_page = MENU_LOGGER; break;
             case KEY_EXIT: ui.menu_open = false; break;
+        }
+        return;
+    }
+    if (ui.menu_page == MENU_LOGGER) {
+        if (accept) {
+            ui.menu_page = MENU_INDEX;
+        } else if (lp_logger_toggle()) {
+            ui_logger_refresh();
         }
         return;
     }

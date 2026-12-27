@@ -56,6 +56,15 @@ pub(super) async fn input(usb: bool) {
                     }
                 }
                 Request::Reject { id, len, status } => origin.reject(&mut out, id, status, len),
+                Request::UsbLogRead(request) => {
+                    #[cfg(target_os = "none")]
+                    if !RECOVERY.load(Ordering::Acquire) && !unsafe { lp_update_pending() } {
+                        // SAFETY: the parser requires exactly 24 bytes, copied synchronously.
+                        unsafe { lp_logger_usb_read(request.as_ptr()) };
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    let _ = request;
+                }
                 Request::Enroll => {
                     unsafe { lp_platform_enroll() };
                     let status = ENROLL_DONE.wait().await;

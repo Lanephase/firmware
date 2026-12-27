@@ -10,6 +10,8 @@
 #define LP_NVS_SETTINGS_V2 "prefs-v2"
 #define LP_NVS_SETTINGS_RESET "reset"
 
+#define LP_NVS_LOG_PREFS "prefs1"
+#define LP_NVS_LOG_NAMESPACE "lp-logger"
 #define LP_NVS_UI_NAMESPACE "lp-ui"
 #define LP_NVS_UI_OTA_CANDIDATE "ota-slot"
 

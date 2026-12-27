@@ -3,6 +3,8 @@
 use core::sync::atomic::AtomicU32;
 
 unsafe extern "C" {
+    #[cfg(target_os = "none")]
+    pub(super) fn lp_logger_usb_read(request: *const u8);
     pub(super) fn lp_platform_fault(words: *mut u32) -> bool;
     pub(super) fn lp_platform_start() -> i32;
     pub(super) fn lp_platform_wait();

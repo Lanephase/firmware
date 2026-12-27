@@ -68,6 +68,8 @@ for capacity, (layout, size) in spec["layouts"].items():
         rows = system + [("ota_0", "app", "ota_0", 0x20000, size, ""),
                          ("ota_1", "app", "ota_1", 0x20000+size, size, ""),
                          ("nvs", "data", "nvs", 0x20000+2*size, 0x20000, "")]
+        start = 0x1b000 if mode else 0x12000
+        rows.insert(len(system), ("lp_log", "data", "0x40", start, 0x20000-start, "encrypted" if mode else ""))
         lines = [banner.replace("//", "#"),
                  "# Shared 128 KiB NVS follows both equal OTA slots. See the guide before migration.",
                  "# Name, Type, SubType, Offset, Size, Flags"]

@@ -128,6 +128,7 @@ bool lp_settings_init(void)
     if (nvs_open(ns, NVS_READWRITE, &h) != ESP_OK) return false;
     esp_err_t err = nvs_get_u8(h, LP_NVS_SETTINGS_RESET, &reset);
     bool ok = err == ESP_ERR_NVS_NOT_FOUND || (err == ESP_OK && (reset == 2 || reset == 3));
+    if (ok && reset) ok = erase_namespace(LP_NVS_LOG_NAMESPACE);
     if (ok && reset == 3) {
         err = nvs_erase_key(h, LP_NVS_SETTINGS_V2);
         ok = err == ESP_OK || err == ESP_ERR_NVS_NOT_FOUND;

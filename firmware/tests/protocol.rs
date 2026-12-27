@@ -851,3 +851,34 @@ fn recovery_disables_radio_but_retains_authenticated_update() {
     assert_eq!(out[..n], frame(expected));
     assert!(encode_boot_fault(&mut out[..12], words).is_err());
 }
+
+#[test]
+fn log_frames_are_usb_only_and_match_the_mac_fixture() {
+    fn vector(key: &str) -> Vec<u8> {
+        include_str!("../../protocol/receiver-logger.json")
+            .split_once(&format!("\"{key}\": ["))
+            .unwrap()
+            .1
+            .split_once(']')
+            .unwrap()
+            .0
+            .split(',')
+            .map(|s| s.trim().parse().unwrap())
+            .collect()
+    }
+    let raw = decode(&vector("usbRequest"));
+    assert_eq!(parse_record(&raw, false), Request::Ignore);
+    assert_eq!(parse_record(&raw, true), Request::UsbLogRead(&raw[8..32]));
+    let mut broken = raw.clone();
+    broken[17] ^= 1;
+    assert_eq!(parse_record(&broken, true), Request::Ignore);
+    let mut short = raw[..31].to_vec();
+    short[6] = 31;
+    assert_eq!(parse_record(&decode(&frame(short)), true), Request::Ignore);
+    let mut out = [0; MAX_ENCODED];
+    let n = encode_usb_log(&mut out, 42, 2048, &[1, 0, 254, 255]).unwrap();
+    assert_eq!(&out[..n], vector("usbReply"));
+    let body = vec![0xff; MAX_PACKET.min(2048)];
+    let n = encode_usb_log(&mut out, 1, 0, &body).unwrap();
+    assert_eq!(&decode(&out[..n])[16..16 + body.len()], body);
+}

@@ -328,3 +328,36 @@ records of earlier runs.
 To replay captures offline in Lanephase, save one receiver's USB output, or its
 concatenated BLE capture notifications, as a binary `.ctg1` file. Device
 timestamps are relative.
+
+## Autonomous capture and time
+
+The [optional BLE service](../protocol/receiver-logger.md) works across receiver profiles.
+Automatic synchronization is enabled in the app by default. Offline buffering and
+persistent recording require opt-in. The logger copies accepted radio frames into
+a bounded queue without waiting for storage. It writes FCS-free Radiotap PCAPNG
+with channel, RSSI and drop information. The capture origin is fixed for the session.
+
+Insert a FAT card before starting a receiver with an SD slot. The firmware never
+formats it. It uses an owner-specific directory and numbered .PCG files with
+PCAPNG content. OPEN.TMP is flushed every two seconds during active writes.
+At restart the worker salvages complete blocks. The last unsynchronized writes
+can be lost. Files rotate only when explicitly enabled. Set a limit of 1–64
+files of 1–16 MiB each and an optional duration up to 24 hours. An exhausted
+or removed card can stop recording. Stop before removing the card.
+
+Without SD, one short manual recording fits the optional lp_log partition
+(56 KiB or 20 KiB in Production, including a 16-byte commit header). Only
+completed records survive reset. No repeated automatic flash writes are enabled.
+A firmware-only OTA on a legacy partition table cannot add this partition.
+Both OTA offsets and the shared NVS are unchanged. RAM uses 128 KiB of PSRAM
+when available or an 8 KiB fallback. The buffer freezes on reconnection until
+acknowledged or deleted. Power loss clears RAM.
+
+Removing a pairing separates the new owner's archive. This is not secure
+erasure. Removable media is unencrypted. Protect the card and erase it
+separately before transferring the receiver.
+
+On macOS, pair the Mac and use the receiver's native USB Serial/JTAG port
+for faster retrieval. Keep Bluetooth connected to authorize each file.
+No bootloader mode, reflashing or USB storage mount is required. See the
+[USB read protocol](../protocol/receiver-logger.md#optional-usb-download).
