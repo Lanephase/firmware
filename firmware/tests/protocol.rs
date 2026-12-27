@@ -882,3 +882,17 @@ fn log_frames_are_usb_only_and_match_the_mac_fixture() {
     let n = encode_usb_log(&mut out, 1, 0, &body).unwrap();
     assert_eq!(&decode(&out[..n])[16..16 + body.len()], body);
 }
+
+#[test]
+fn usb_access_is_exact_and_cable_only() {
+    let mut bytes = vec![0; 193];
+    bytes[..10].copy_from_slice(b"CTG1\x01\x16\x08\x00\x01\x01");
+    let request = decode(&frame(bytes.clone()));
+    assert_eq!(
+        parse_record(&request, true),
+        Request::UsbAccess(&bytes[8..])
+    );
+    assert_eq!(parse_record(&request, false), Request::Ignore);
+    bytes.pop();
+    assert_eq!(parse_record(&decode(&frame(bytes)), true), Request::Ignore);
+}

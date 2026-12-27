@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 typedef struct {
-    bool recording, sd, flash, clock_valid;
+    bool recording, sd, flash, clock_valid, ram;
     uint32_t packets, bytes, drops, free_kib, elapsed_s;
     uint8_t hour, minute;
 } lp_logger_ui_t;

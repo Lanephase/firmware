@@ -31,6 +31,38 @@ The app samples three round trips and uses half of the shortest round trip as a 
 
 Each capture fixes a UTC or relative origin at the start. A section comment identifies Lanephase:UTC or Lanephase:relative. Relative recordings remain approximate even after a later sync. The high bit of a file ID denotes a RAM snapshot. Read closed files only, validate the entire hash and import before acknowledging RAM. An SD rotation can invalidate a download. Restart from the file list if an ID disappears. A hash checks transferred bytes, not the authenticity of the radio messages.
 
+## Optional RAM capture extension, version 1
+
+Probe opcode 1 with the single selector byte 1 once per connection. A legacy
+receiver replies INVALID. Fall back to the original empty request and hide
+manual RAM controls. Unextended status, clock, start, stop and policy replies
+keep their original 55-byte payload. New clients refresh extended status after
+a legacy operation. The transport, owner check, quotas and clock rules are unchanged.
+
+| Opcode | Request | Successful reply |
+|---|---|---|
+| 1 | Selector u8 = 1 | Extended status |
+| 3 | Original five policy bytes plus stop-on-full u8 (0 overwrite oldest complete blocks, 1 stop) | Extended status |
+| 12 | Empty | Start manual RAM recording, extended status |
+
+Extended status adds five bytes. Offset 55 contains flags (1 stop on full,
+2 actively recording to RAM, 4 manual RAM session or snapshot, 8 frozen).
+Offsets 56–59 contain occupied bytes including the PCAPNG prefix, little
+endian. Capacity at offset 51 includes this prefix. A zero capacity disables
+RAM capture. The original recording flag includes a running manual RAM
+session. Packet and byte counters are cumulative, including evicted packets.
+Use occupied bytes for the fill level. Offline capture, SD rotation and
+stop-on-full are independent settings. Legacy policy writes preserve the
+RAM overflow setting in the previously reserved NVS byte.
+
+Stop with opcode 5. Manual RAM capture continues across reconnects. Offline
+capture is opt-in and only runs while disconnected, with no active recording
+or pending RAM file. It freezes on reconnect. Both modes honor the duration
+and overflow policy. The timer starts on manual start or the first offline
+packet respectively. An empty stop creates no file. Download frozen data
+through the existing list/read/hash or USB flow and acknowledge only after
+successful import. Automatic import is for offline files only.
+
 ## Optional USB download
 
 Bit 7 of the first status byte advertises USB download. Older receivers keep

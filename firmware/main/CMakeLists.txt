@@ -31,7 +31,7 @@ if(CONFIG_SECURE_BOOT AND NOT LP_PRODUCTION_BOARD)
 endif()
 
 idf_component_register(
-    SRCS "lp_media.c" "lp_logger.c" "lp_store.c" "lp_pcap.c" "platform.c" "usb_link.c" "radio.c" "lp_outq.c" "lp_ble.c" "lp_ble_owner.c" "lp_ble_tx.c" "update.c" "settings.c" "license.c" "license_crypto.c"
+    SRCS "lp_access.c" "lp_media.c" "lp_logger.c" "lp_store.c" "lp_pcap.c" "platform.c" "usb_link.c" "radio.c" "lp_outq.c" "lp_ble.c" "lp_ble_owner.c" "lp_ble_tx.c" "update.c" "settings.c" "license.c" "license_crypto.c"
     PRIV_REQUIRES fatfs sdmmc esp_driver_sdspi esp_partition efuse mbedtls app_update bootloader_support esp_driver_gpio esp_driver_usb_serial_jtag bt esp_event esp_timer esp_wifi nvs_flash esp_lcd esp_driver_i2c esp_driver_ledc esp_driver_spi esp_driver_rmt esp_hw_support
     INCLUDE_DIRS "."
 )

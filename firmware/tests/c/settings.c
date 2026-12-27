@@ -69,6 +69,7 @@ bool lp_update_staged(void){return false;}
 bool lp_update_reserve_restart(bool only){(void)only; return !busy;}
 void lp_update_release_restart(void){}
 void lp_settings_counts(uint32_t c[6]){for(int i=0;i<6;i++) c[i]=i+1;}
+bool lp_access_init(bool factory) { (void)factory; return true; }
 #include "settings.c"
 bool lp_ui_has_display(void){return screen;}
 bool lp_ui_has_backlight(void){return screen;}

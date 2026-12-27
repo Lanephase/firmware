@@ -56,6 +56,19 @@ pub(super) async fn input(usb: bool) {
                     }
                 }
                 Request::Reject { id, len, status } => origin.reject(&mut out, id, status, len),
+                Request::UsbAccess(request) => {
+                    #[cfg(target_os = "none")]
+                    if !RECOVERY.load(Ordering::Acquire) && !unsafe { lp_update_pending() } {
+                        let mut reply = [0; 84];
+                        // SAFETY: USB parser validated 185 input bytes. C writes exactly 84.
+                        unsafe { lp_access_usb(request.as_ptr(), reply.as_mut_ptr()) };
+                        if let Ok(n) = wire::encode_usb_access(&mut out, &reply) {
+                            let _ = emit(&out[..n], true, true);
+                        }
+                    }
+                    #[cfg(not(target_os = "none"))]
+                    let _ = request;
+                }
                 Request::UsbLogRead(request) => {
                     #[cfg(target_os = "none")]
                     if !RECOVERY.load(Ordering::Acquire) && !unsafe { lp_update_pending() } {

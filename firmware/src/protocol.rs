@@ -145,6 +145,7 @@ pub enum Request<'a> {
         id: u32,
     },
     Enroll,
+    UsbAccess(&'a [u8]),
     UsbLogRead(&'a [u8]),
     Update {
         id: u32,
@@ -196,6 +197,13 @@ fn parse_record_for_profile(
     if crc32(&decoded[..n - 4]) != u32_at(decoded, n - 4) {
         return if tx {
             reject(INVALID_CRC)
+        } else {
+            Request::Ignore
+        };
+    }
+    if decoded[5] == 22 {
+        return if from_usb && header == 8 && n == 197 && decoded[8] == 1 && decoded[9] <= 5 {
+            Request::UsbAccess(&decoded[8..193])
         } else {
             Request::Ignore
         };
@@ -627,6 +635,13 @@ pub fn encode_usb_log(
     e.bytes(&id.to_le_bytes())?;
     e.bytes(&offset.to_le_bytes())?;
     e.bytes(body)?;
+    e.finish()
+}
+
+pub fn encode_usb_access(out: &mut [u8], reply: &[u8; 84]) -> Result<usize, BufferTooSmall> {
+    let mut e = Encoder::new(out)?;
+    e.bytes(&header(23, 8))?;
+    e.bytes(reply)?;
     e.finish()
 }
 

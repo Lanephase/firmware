@@ -41,7 +41,11 @@ class Logger(unittest.TestCase):
 #define store_failed() false
 #define store_buffer_capacity() 8192
 lp_logger_ui_t store_status(void){return (lp_logger_ui_t){.flash=true,.free_kib=56};}
-static uint8_t work[60],source;
+#define store_ram_used() 0
+#define store_ram_active() false
+#define store_ram_manual() false
+#define store_file(i) ((lp_file_t){0})
+static uint8_t work[65],source;
 static int64_t delta,synced;
 static bool rtc_error;
 static uint16_t uncertainty;
@@ -52,13 +56,15 @@ static bool save(prefs_t p){prefs=p;return true;}
 """ + extract("static int64_t utc(", "static bool valid(") + extract(
                 "static bool sync_time(", "static void refresh(") + extract(
                 "static size_t status(", "static bool configure(")
-            for name in ("sync", "status"):
+            for name in ("sync", "status", "ramStatus"):
                 test += f"uint8_t v_{name}[]={{" + ",".join(map(str, vectors[name])) + "};\n"
             test += """
 int main(void) {
     assert(!utc(100));
     assert(sync_time(v_sync,2000000));
     assert(status(4000000)==60 && !memcmp(work+5,v_status,sizeof v_status));
+    prefs.policy.stop_full=1;
+    assert(ram_status(4000000)==65 && !memcmp(work+5,v_ramStatus,sizeof v_ramStatus));
     assert(zone(1711846799999999LL)==60 && zone(1711846800000000LL)==120);
     v_sync[9]=42;
     assert(!sync_time(v_sync,9000000));

@@ -9,7 +9,13 @@
 #define CONFIG_LP_MAX_PACKET_BYTES 2352
 #define CONFIG_LP_RX_FREQUENCY_MHZ 5900
 #define ESP_OK 0
-#define heap_caps_malloc(n, c) NULL
+static size_t total_ram, available_ram, largest_ram;
+#define MALLOC_CAP_SPIRAM 1
+#define MALLOC_CAP_8BIT 2
+#define heap_caps_get_total_size(c) total_ram
+#define heap_caps_get_free_size(c) available_ram
+#define heap_caps_get_largest_free_block(c) largest_ram
+#define heap_caps_malloc(n, c) ((void)(c), malloc(n))
 #define esp_timer_get_time() 100
 #define esp_random() 101
 typedef struct {
@@ -87,6 +93,8 @@ int main(int argc, char **argv) {
     } else {
         assert(!state.recording && count == 1);
         assert(!store_start(5000, 0));
+        store_tick(4000, true);
+        assert(snapshot.id && store_delete(snapshot.id));
     }
     check(files[0]);
     assert(!store_delete(0));
@@ -110,10 +118,71 @@ int main(int argc, char **argv) {
     check(snapshot);
     assert(snapshot.id >= 0x80000000 && snapshot.size <= 8192 && state.drops);
     assert(store_delete(snapshot.id) && !store_file(0).id);
+    // A connected manual recording survives reconnects and wraps in both directions.
+    assert(store_start_ram(10000, 0));
+    assert(!store_start(10000, 0) && !store_start_ram(10000, 0));
+    for (int i = 0; i < 3000; ++i) {
+        store_capture(10000 + i, frame, 1 + i % 1700, -50, 0, 0);
+        store_tick(10000 + i, i % 2);
+    }
+    assert(store_ram_active() && !snapshot.id && state.drops && state.packets == 3000);
+    assert(store_stop() && !state.recording && store_ram_manual());
+    assert(!store_start_ram(14000, 0));
+    check(snapshot);
+    uint8_t *all = malloc(snapshot.size);
+    assert(store_read(snapshot.id, 0, all, snapshot.size));
+    for (uint32_t pos = 0; pos < snapshot.size; ++pos) {
+        uint8_t b;
+        assert(store_read(snapshot.id, pos, &b, 1) && b == all[pos]);
+    }
+    free(all);
+    assert(store_delete(snapshot.id) && !store_ram_used());
+    assert(store_start_ram(15000, 0) && store_stop() && !snapshot.id);
+    policy.stop_full = 1;
+    store_policy(policy);
+    assert(store_start_ram(16000, 0));
+    for (unsigned i = 0; i < 100; ++i)
+        store_capture(16000 + i, frame, 1000, -40, 0, 0);
+    assert(!state.recording && !head && snapshot.id && state.drops == 1);
+    check(snapshot);
+    assert(store_delete(snapshot.id));
+    assert(store_start_ram(17000, 0));
+    store_capture(17001, frame, 128, -40, 0, 0);
+    store_tick(60017000, false);
+    assert(snapshot.id && !state.recording && store_delete(snapshot.id));
+    store_capture(70000000, frame, 128, -40, 0, 0);
+    store_tick(130000000, false);
+    assert(snapshot.id && !manual && store_delete(snapshot.id));
     uint32_t previous = store_file(1).id;
     assert(previous);
     policy.owner++;
     store_init(policy);
     assert(!store_file(1).id && !store_read(previous, 0, frame, 1));
+    total_ram = available_ram = largest_ram = 8 * MIB;
+    store_init(policy);
+    assert(capacity == 6 * MIB);
+    policy.stop_full = 0;
+    store_policy(policy);
+    assert(store_start_ram(0, 0));
+    for (unsigned i = 0; i < 50000; ++i)
+        store_capture(i, frame, 1 + i % 1024, -45, 0, 0);
+    assert(store_stop() && snapshot.size > 6 * MIB - 1200 && state.drops);
+    check(snapshot);
+    // Compare the entire logical file with a freshly encoded sequence after repeated wraps.
+    uint8_t expected[BLOCK], actual[BLOCK];
+    uint32_t offset = prefix;
+    for (uint32_t i = state.drops; i < 50000; ++i) {
+        size_t n = lp_pcap_record(expected, sizeof expected, frame, 1 + i % 1024, i,
+                                  CONFIG_LP_RX_FREQUENCY_MHZ, -45, 0);
+        assert(n && store_read(snapshot.id, offset, actual, n) && !memcmp(actual, expected, n));
+        offset += n;
+    }
+    assert(offset == snapshot.size && store_delete(snapshot.id));
+    largest_ram = MIB + 123;
+    store_init(policy);
+    assert(capacity == MIB);
+    available_ram = 2 * MIB;
+    store_init(policy);
+    assert(capacity == 8192);
     return 0;
 }

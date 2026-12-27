@@ -296,3 +296,9 @@ status with a link ACK, infer a negative result from silence or retry an
 uncorrelated submission. Non-report requests and all errors retain zero bytes
 at offsets 18–19. The receiver never sends an extra CTG1 record. The signed
 software receipt is a separate one-hop radio packet handled by the host.
+
+## USB pairing and settings protection
+
+[Receiver access v1](../receiver-access.md) allows a Mac to pair over USB independently
+of Bluetooth. USB pairing is on by default. The optional six-digit settings
+PIN is off by default. Turning off pairing also removes the registered Mac.

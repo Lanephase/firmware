@@ -349,9 +349,19 @@ Without SD, one short manual recording fits the optional lp_log partition
 (56 KiB or 20 KiB in Production, including a 16-byte commit header). Only
 completed records survive reset. No repeated automatic flash writes are enabled.
 A firmware-only OTA on a legacy partition table cannot add this partition.
-Both OTA offsets and the shared NVS are unchanged. RAM uses 128 KiB of PSRAM
-when available or an 8 KiB fallback. The buffer freezes on reconnection until
-acknowledged or deleted. Power loss clears RAM.
+Both OTA offsets and the shared NVS are unchanged. The recorder allocates up to
+16 MiB at startup, bounded by the largest free PSRAM block and a reserve of
+at least 1 MiB or 25% of total PSRAM, whichever is larger. Allocation retries
+with smaller blocks before falling back to 8 KiB of heap. A receiver reports
+the actual capacity, or zero if allocation fails.
+
+Choose **Record to RAM** for a manual capture independent of the Bluetooth
+connection. Enable **Buffer packets while disconnected** for automatic offline
+capture. The latter freezes on reconnect and the app imports it automatically.
+A pending RAM file blocks reuse until imported or deleted. The default ring
+evicts the oldest whole packets. **Stop when RAM is full** preserves the oldest
+packets instead. The duration limit also applies to RAM. Power loss or reset
+clears all RAM recordings, including frozen ones.
 
 Removing a pairing separates the new owner's archive. This is not secure
 erasure. Removable media is unencrypted. Protect the card and erase it
@@ -361,3 +371,9 @@ On macOS, pair the Mac and use the receiver's native USB Serial/JTAG port
 for faster retrieval. Keep Bluetooth connected to authorize each file.
 No bootloader mode, reflashing or USB storage mount is required. See the
 [USB read protocol](../protocol/receiver-logger.md#optional-usb-download).
+
+## USB pairing and settings protection
+
+[Receiver access v1](../protocol/receiver-access.md) allows a Mac to pair over USB independently
+of Bluetooth. USB pairing is on by default. The optional six-digit settings
+PIN is off by default. Turning off pairing also removes the registered Mac.

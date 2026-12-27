@@ -1,3 +1,4 @@
+#include "lp_access.h"
 #include <stdlib.h>
 #include "lp_logger.h"
 #include "lp_store.h"
@@ -16,7 +17,7 @@
 #include <stdatomic.h>
 #include <string.h>
 
-enum { STATUS = 1, SYNC, POLICY, START, STOP, LIST, READ, HASH, DELETE_FILE, USB_OPEN, USB_CLOSE, TOGGLE };
+enum { STATUS = 1, SYNC, POLICY, START, STOP, LIST, READ, HASH, DELETE_FILE, USB_OPEN, USB_CLOSE, START_RAM, TOGGLE };
 enum { OK, PENDING, INVALID, UNAVAILABLE };
 typedef struct {
     lp_policy_t policy;
@@ -64,7 +65,7 @@ static uint64_t get(const uint8_t *p, unsigned n) {
     return v;
 }
 static bool valid(lp_policy_t p) {
-    return p.owner && p.flags <= 7 && p.segment_mib >= 1 && p.segment_mib <= LP_LOG_MAXFILEMIB &&
+    return p.owner && p.flags <= 7 && p.stop_full <= 1 && p.segment_mib >= 1 && p.segment_mib <= LP_LOG_MAXFILEMIB &&
            p.segments >= 1 && p.segments <= LP_LOG_MAXFILES && p.minutes <= 1440;
 }
 static bool save(prefs_t p) {
@@ -153,6 +154,10 @@ static bool sync_time(const uint8_t *p, int64_t received) {
 }
 static void refresh(int64_t now) {
     lp_logger_ui_t s = store_status();
+    if (store_ram_active() || (!s.recording && !store_file(0).id && store_ram_used())) {
+        s.ram = true;
+        s.free_kib = (store_buffer_capacity() - store_ram_used()) / 1024;
+    }
     if (source) {
         int64_t mins = utc(now) / 60000000 + zone(utc(now));
         s.clock_valid = true;
@@ -193,9 +198,16 @@ static size_t status(int64_t now) {
     put(56, store_buffer_capacity(), 4);
     return 60;
 }
-static bool configure(const uint8_t *p) {
+static size_t ram_status(int64_t now) {
+    status(now);
+    work[60] = prefs.policy.stop_full | (store_ram_active() << 1) |
+               (store_ram_manual() << 2) | (!!store_file(0).id << 3);
+    put(61, store_ram_used(), 4);
+    return 65;
+}
+static bool configure(const uint8_t *p, bool extended) {
     prefs_t next = prefs;
-    lp_policy_t policy = {prefs.policy.owner, p[0], p[1], p[2], 0, get(p + 3, 2)};
+    lp_policy_t policy = {prefs.policy.owner, p[0], p[1], p[2], extended ? p[5] : prefs.policy.stop_full, get(p + 3, 2)};
     if (!valid(policy) || store_status().recording || !policy.owner ||
         (store_status().sd && store_file(policy.segments + 1).id) ||
         ((policy.flags & BUFFER_OFFLINE) && !store_buffer_capacity()))
@@ -290,28 +302,35 @@ static void usb_read(request_t r) {
 }
 
 static size_t process(request_t r) {
-    static const uint8_t lengths[] = {0, 4, 20, 9, 4, 4, 5, 14, 8, 8, 8, 4, 4};
+    static const uint8_t lengths[] = {0, 4, 20, 9, 4, 4, 5, 14, 8, 8, 8, 4, 4, 4};
     const uint8_t *p = r.data + 4;
     uint8_t op = r.data[1];
     memcpy(work, r.data, 4);
     work[4] = INVALID;
-    if (op > TOGGLE || r.n != lengths[op])
+    bool extended = (op == STATUS && r.n == 5 && p[0] == 1) || (op == POLICY && r.n == 10);
+    if (op > TOGGLE || (!extended && r.n != lengths[op]))
         return 5;
     work[4] = OK;
     uint32_t id = get(p, 4);
     int64_t now = esp_timer_get_time();
     switch (op) {
     case STATUS:
-        return status(r.received);
+        return extended ? ram_status(r.received) : status(r.received);
+    case START_RAM:
+        if (store_start_ram(now, utc(now)))
+            return ram_status(now);
+        break;
     case SYNC:
         if (sync_time(p, r.received))
             return status(esp_timer_get_time());
         break;
     case POLICY:
-        if (configure(p))
-            return status(now);
+        if (lp_access_ble_allowed(r.epoch) && configure(p, extended))
+            return extended ? ram_status(now) : status(now);
         break;
     case TOGGLE:
+        if (!store_status().recording && !store_file(0).id && store_ram_used())
+            store_tick(now, true); // Preserve pending offline data before a local recording.
         op = store_status().recording ? STOP : START; // local button
         /* fall through */
     case START:
@@ -426,8 +445,11 @@ static void worker(void *arg) {
             memcpy(work, r.data, 4);
             work[4] = UNAVAILABLE;
             n = 5;
-        } else
+        } else {
+            if (!local)
+                store_tick(esp_timer_get_time(), true);
             n = process(r);
+        }
         refresh(esp_timer_get_time());
         if (!local) {
             portENTER_CRITICAL(&mux);
@@ -508,7 +530,7 @@ bool lp_logger_ui(lp_logger_ui_t *out) {
 }
 bool lp_logger_toggle(void) {
     lp_logger_ui_t s;
-    if (!lp_logger_ui(&s) || (!s.sd && !s.flash) || (s.flash && !s.recording && !s.free_kib))
+    if (!lp_logger_ui(&s) || (!s.recording && !s.sd && (!s.flash || !s.free_kib)))
         return false;
     request_t r = {.n = 4, .data = {1, TOGGLE}};
     return xQueueSend(commands, &r, 0);

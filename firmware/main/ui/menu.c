@@ -1,3 +1,4 @@
+#include "lp_access.h"
 #include "ui_internal.h"
 
 #include <inttypes.h>
@@ -144,7 +145,8 @@ void ui_logger_refresh(void)
         strcmp(status, lv_label_get_text(ui.menu_line[LOGGER_LINE_STATUS])) != 0)
         lv_label_set_text(ui.menu_line[LOGGER_LINE_STATUS], status);
 
-    const char *storage = !available || (!logger.sd && !logger.flash) ? copy->no_storage :
+    const char *storage = logger.ram ? "RAM" :
+                          !available || (!logger.sd && !logger.flash) ? copy->no_storage :
                           logger.sd && logger.flash ? copy->both :
                           logger.sd ? copy->sd : copy->flash;
     char value[48];
@@ -448,6 +450,19 @@ static void menu_system_command(lv_event_t *event)
     ui.drawn = false;
 }
 
+static void toggle_usb(lv_event_t *event) {
+    (void)event;
+    if (ui.menu_open && ui.menu_page==MENU_SYSTEM) {
+        lp_access_local_toggle();
+        ui.drawn=false;
+    }
+}
+static const char *usb_label(void) {
+    static char label[32];
+    snprintf(label, sizeof label, "USB · %s", lp_access_usb_enabled() ? ui.copy->menu_on : ui.copy->menu_off);
+    return label;
+}
+
 static void menu_system(void)
 {
     ui_box(12, 38, 216, 58, 8, SURFACE);
@@ -455,11 +470,12 @@ static void menu_system(void)
     ui_label(94, 43, 124, 14, TEXT, LV_TEXT_ALIGN_RIGHT, ui.version);
     ui_label(22, 68, 60, 14, MUTED, LV_TEXT_ALIGN_LEFT, ui.copy->board);
     ui_label(86, 68, 132, 14, TEXT, LV_TEXT_ALIGN_RIGHT, ui.board.board_name);
-    ui_menu_button(104, 42, ui.copy->menu_forget, 14, menu_system_command,
+    ui_menu_button(100, 34, usb_label(), 14, toggle_usb, NULL);
+    ui_menu_button(138, 34, ui.copy->menu_forget, 14, menu_system_command,
                 (void *)(uintptr_t)MENU_COMMAND_FORGET_PAIRING);
-    ui_menu_button(152, 42, ui.copy->menu_restart, 14, menu_system_command,
+    ui_menu_button(176, 34, ui.copy->menu_restart, 14, menu_system_command,
                 (void *)(uintptr_t)MENU_COMMAND_RESTART);
-    ui_menu_button(200, 42, ui.copy->menu_factory_reset, 14, menu_system_command,
+    ui_menu_button(214, 34, ui.copy->menu_factory_reset, 14, menu_system_command,
                 (void *)(uintptr_t)MENU_COMMAND_FACTORY_RESET);
 }
 
@@ -474,7 +490,7 @@ static void menu_confirm_button(lv_event_t *event)
     }
     const lp_ui_state_t state = ui_snapshot();
     if (ui_ota_locks_menu(&state) || ui.menu_command == MENU_COMMAND_NONE) return;
-    if (lp_settings_command((uint8_t)ui.menu_command)) {
+    if (lp_access_local_allowed() && lp_settings_command((uint8_t)ui.menu_command)) {
         ui.menu_open = false;
         ui.menu_command = MENU_COMMAND_NONE;
         ui.drawn = false;
@@ -500,8 +516,76 @@ static void menu_confirm(void)
     ui_menu_button(218, 38, ui.copy->menu_cancel, 14, menu_confirm_button, NULL);
 }
 
+static uint8_t pin[6];
+static unsigned entered, wheel;
+static bool locked, denied, had_menu;
+
+static void clear_pin(void) {
+    memset(pin,0,sizeof pin);
+    entered=wheel=0;
+}
+void ui_access_tick(void) {
+    if (!ui.menu_open) {
+        if (had_menu) {
+            lp_access_local_lock();
+            clear_pin();
+            denied=false;
+        }
+        had_menu=false;
+        return;
+    }
+    bool next=!lp_access_local_allowed();
+    if (locked!=next || !had_menu) {
+        locked=next;
+        ui.menu_page=MENU_INDEX;
+        ui.drawn=false;
+    }
+    had_menu=true;
+}
+static void enter_digit(unsigned n) {
+    if(!locked || !ui.menu_open)return;
+    denied=false;
+    if(n==10) { clear_pin();ui.menu_open=false; }
+    else if(n==11) { if(entered)pin[--entered]=0; }
+    else if(n<10 && entered<6) {
+        pin[entered++]='0'+n;
+        if(entered==6) {
+            denied=!lp_access_local_unlock(pin);
+            clear_pin();
+        }
+    }
+    wheel=0;
+    ui.drawn=false;
+}
+static void pin_click(lv_event_t *event) {
+    enter_digit((uintptr_t)lv_event_get_user_data(event));
+}
+static void draw_pin(void) {
+    char text[]="PIN  ------";
+    memset(text+5,'*',entered);
+    if(ui.compact) {
+        char digit[2]={wheel==10?'X':('0'+wheel),0};
+        ui_compact_text(50,38,16,denied?RED:TEXT,text);
+        ui_compact_text(125,52,36,LIME,digit);
+        ui_key_hint(258,"BOOT",">",TEXT);
+        ui_key_hint(291,"BOOT 1 s","OK",LIME);
+        return;
+    }
+    ui_label(12,21,216,20,denied?RED:TEXT,LV_TEXT_ALIGN_CENTER,text);
+    for(unsigned i=0;i<12;i++){
+        unsigned n=i<9?i+1:i==9?10:i==10?0:11;
+        int x=18+70*(i%3),y=58+50*(i/3);
+        char key[2]={n==10?'X':n==11?'<':'0'+n,0};
+        lv_obj_t *b=ui_box(x,y,64,44,8,SURFACE);
+        lv_obj_add_flag(b,LV_OBJ_FLAG_CLICKABLE);
+        lv_obj_add_event_cb(b,pin_click,LV_EVENT_CLICKED,(void *)(uintptr_t)n);
+        ui_label(x,y+10,64,20,TEXT,LV_TEXT_ALIGN_CENTER,key);
+    }
+}
+
 void ui_draw_menu(void)
 {
+    if (locked) { draw_pin(); return; }
     menu_header();
     memset(ui.menu_line, 0, sizeof(ui.menu_line));
     if (ui.menu_page == MENU_INDEX) menu_index();
@@ -521,6 +605,7 @@ void ui_draw_menu(void)
 
 void ui_key_menu_draw(void)
 {
+    if (locked) { draw_pin(); return; }
     if (ui.menu_page == MENU_LOGGER) {
         logger_compact_page();
         return;
@@ -547,12 +632,12 @@ void ui_key_menu_draw(void)
     } else {
         const char *items[] = {ui.copy->actions[LP_ACTION_INFO], ui_menu_page_title(MENU_RADIO),
                                ui.copy->menu_brightness, ui_menu_page_title(MENU_LANGUAGE),
-                               ui.copy->logger.title,
+                               ui.copy->logger.title, usb_label(),
                                ui.copy->actions[LP_ACTION_BACK]};
         ui_compact_text(10, 30, 20, TEXT, ui.copy->menu_title);
         for (unsigned i = 0; i < KEY_COUNT; ++i) {
-            int y = 40 + 34 * (int)i;
-            if (i == ui.key_item) ui_box(6, y, 160, 33, 8, SURFACE);
+            int y = 40 + 30 * (int)i;
+            if (i == ui.key_item) ui_box(6, y, 160, 29, 8, SURFACE);
             ui_compact_text(y + 1, 31, 16, i == ui.key_item ? LIME : TEXT, items[i]);
         }
     }
@@ -563,6 +648,12 @@ void ui_key_menu_draw(void)
 void ui_key_menu_press(lp_ui_press_t press)
 {
     bool accept = press == LP_PRESS_LONG;
+    if (locked) {
+        if(accept) enter_digit(wheel);
+        else wheel=(wheel+1)%11;
+        ui.drawn=false;
+        return;
+    }
     ui.drawn = false;
     if (ui.menu_page == MENU_INDEX) {
         if (!accept) {
@@ -582,6 +673,7 @@ void ui_key_menu_press(lp_ui_press_t press)
                 ui.menu_page = MENU_LANGUAGE;
                 break;
             }
+            case KEY_USB: lp_access_local_toggle(); break;
             case KEY_LOGGER: ui.menu_page = MENU_LOGGER; break;
             case KEY_EXIT: ui.menu_open = false; break;
         }
